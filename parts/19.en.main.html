@@ -1,0 +1,172 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 6 · Chapter 19</p>
+<h1>RPC Mode and the SDK</h1>
+<p class="lead">The last three chapters extended Pi <em>from the inside</em> — hooks, Skills, commands. This chapter flips the angle: extensibility <strong>from the outside</strong>. Pi opens two doors for other programs to use its agent core — <strong>RPC mode</strong>, which turns Pi into a headless backend that talks JSON over stdin/stdout, and the <strong>SDK</strong>, which lets you embed Pi's agent loop directly in your own code. Both doors are built from the same composition every mode already uses.</p>
+
+<h2>RPC Mode: Pi as a Headless Backend</h2>
+<p>RPC mode is Pi with the TUI stripped away entirely, leaving just a line-by-line JSON protocol. <code>runRpcMode</code> takes over stdout for itself, then sets up <code>output</code> to write every object out as a single line of JSON:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/rpc/rpc-mode.ts:53" title="เปิดไฟล์นี้ที่บรรทัด 53 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/rpc/rpc-mode.ts</span><span class="snip-lines">:53–70</span>
+    </a>
+    <span class="snip-cap">runRpcMode — takes over stdout, subscribes to the session, and writes every object out as a single JSON line</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 52;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">runRpcMode</span>(<span class="hljs-params"><span class="hljs-attr">runtimeHost</span>: <span class="hljs-title class_">AgentSessionRuntime</span></span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">never</span>&gt; {</span><span class="cl">	<span class="hljs-title function_">takeOverStdout</span>();</span><span class="cl">	<span class="hljs-keyword">let</span> session = runtimeHost.<span class="hljs-property">session</span>;</span><span class="cl">	<span class="hljs-keyword">let</span> <span class="hljs-attr">unsubscribe</span>: (<span class="hljs-function">() =&gt;</span> <span class="hljs-built_in">void</span>) | <span class="hljs-literal">undefined</span>;</span><span class="cl">	<span class="hljs-keyword">let</span> <span class="hljs-attr">unsubscribeBackpressure</span>: (<span class="hljs-function">() =&gt;</span> <span class="hljs-built_in">void</span>) | <span class="hljs-literal">undefined</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-title function_">output</span> = (<span class="hljs-params"><span class="hljs-attr">obj</span>: <span class="hljs-title class_">RpcResponse</span> | <span class="hljs-title class_">RpcExtensionUIRequest</span> | <span class="hljs-built_in">object</span></span>) =&gt; {</span><span class="cl">		<span class="hljs-title function_">writeRawStdout</span>(<span class="hljs-title function_">serializeJsonLine</span>(obj));</span><span class="cl">	};</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> success = &lt;T <span class="hljs-keyword">extends</span> <span class="hljs-title class_">RpcCommand</span>[<span class="hljs-string">&quot;type&quot;</span>]&gt;(</span><span class="cl">		<span class="hljs-attr">id</span>: <span class="hljs-built_in">string</span> | <span class="hljs-literal">undefined</span>,</span><span class="cl">		<span class="hljs-attr">command</span>: T,</span><span class="cl">		data?: <span class="hljs-built_in">object</span> | <span class="hljs-literal">null</span>,</span><span class="cl">	): <span class="hljs-function"><span class="hljs-params">RpcResponse</span> =&gt;</span> {</span><span class="cl">		<span class="hljs-keyword">if</span> (data === <span class="hljs-literal">undefined</span>) {</span><span class="cl">			<span class="hljs-keyword">return</span> { id, <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;response&quot;</span>, command, <span class="hljs-attr">success</span>: <span class="hljs-literal">true</span> } <span class="hljs-keyword">as</span> <span class="hljs-title class_">RpcResponse</span>;</span><span class="cl">		}</span></code></pre></div>
+</figure>
+<p>On the input side, Pi reads newline-delimited commands from stdin (<code>attachJsonlLineReader</code>) and feeds them into <code>handleCommand</code>, a large switch that dispatches on <code>command.type</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/rpc/rpc-mode.ts:349" title="เปิดไฟล์นี้ที่บรรทัด 349 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/rpc/rpc-mode.ts</span><span class="snip-lines">:349–390</span>
+    </a>
+    <span class="snip-cap">rebindSession subscribes and writes every event out as a JSON line; the handleCommand switch dispatches on command.type, e.g. prompt</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 348;"><code><span class="cl">		},</span><span class="cl">	});</span><span class="cl">&nbsp;</span><span class="cl">	unsubscribe?.();</span><span class="cl">	unsubscribeBackpressure?.();</span><span class="cl">	unsubscribe = session.<span class="hljs-title function_">subscribe</span>(<span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {</span><span class="cl">		<span class="hljs-title function_">output</span>(event);</span><span class="cl">	});</span><span class="cl">	unsubscribeBackpressure = session.<span class="hljs-property">agent</span>.<span class="hljs-title function_">subscribe</span>(<span class="hljs-title function_">async</span> () =&gt; {</span><span class="cl">		<span class="hljs-keyword">await</span> <span class="hljs-title function_">waitForRawStdoutBackpressure</span>();</span><span class="cl">	});</span><span class="cl">};</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">const</span> registerSignalHandlers = (): <span class="hljs-function"><span class="hljs-params">void</span> =&gt;</span> {</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-attr">signals</span>: <span class="hljs-title class_">NodeJS</span>.<span class="hljs-property">Signals</span>[] = [<span class="hljs-string">&quot;SIGTERM&quot;</span>];</span><span class="cl">	<span class="hljs-keyword">if</span> (process.<span class="hljs-property">platform</span> !== <span class="hljs-string">&quot;win32&quot;</span>) {</span><span class="cl">		signals.<span class="hljs-title function_">push</span>(<span class="hljs-string">&quot;SIGHUP&quot;</span>);</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> signal <span class="hljs-keyword">of</span> signals) {</span><span class="cl">		<span class="hljs-keyword">const</span> <span class="hljs-title function_">handler</span> = (<span class="hljs-params"></span>) =&gt; {</span><span class="cl">			<span class="hljs-title function_">killTrackedDetachedChildren</span>();</span><span class="cl">			<span class="hljs-built_in">void</span> <span class="hljs-title function_">shutdown</span>(signal === <span class="hljs-string">&quot;SIGHUP&quot;</span> ? <span class="hljs-number">129</span> : <span class="hljs-number">143</span>, signal);</span><span class="cl">		};</span><span class="cl">		process.<span class="hljs-title function_">on</span>(signal, handler);</span><span class="cl">		signalCleanupHandlers.<span class="hljs-title function_">push</span>(<span class="hljs-function">() =&gt;</span> process.<span class="hljs-title function_">off</span>(signal, handler));</span><span class="cl">	}</span><span class="cl">};</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">await</span> <span class="hljs-title function_">rebindSession</span>();</span><span class="cl"><span class="hljs-title function_">registerSignalHandlers</span>();</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">// Handle a single command</span></span><span class="cl"><span class="hljs-keyword">const</span> handleCommand = <span class="hljs-title function_">async</span> (<span class="hljs-attr">command</span>: <span class="hljs-title class_">RpcCommand</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">RpcResponse</span> | <span class="hljs-literal">undefined</span>&gt; =&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> id = command.<span class="hljs-property">id</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">switch</span> (command.<span class="hljs-property">type</span>) {</span><span class="cl">		<span class="hljs-comment">// =================================================================</span></span><span class="cl">		<span class="hljs-comment">// Prompting</span></span><span class="cl">		<span class="hljs-comment">// =================================================================</span></span><span class="cl">&nbsp;</span><span class="cl">		<span class="hljs-keyword">case</span> <span class="hljs-string">&quot;prompt&quot;</span>: {</span></code></pre></div>
+</figure>
+<p>Request and response are tied together with <strong><code>id</code></strong>: every command carries an <code>id</code>, and the <code>RpcResponse</code> that comes back attaches that same <code>id</code>. That's how the caller matches an answer to its question even with several commands in flight at once. Every event the session emits (<code>session.subscribe</code>) gets serialized as a JSON line and flows out over stdout the same way — so an external consumer sees the exact same event stream that interactive mode uses to draw the screen, just in JSON form.</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: RpcLoop Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 507.50 466.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 462)">
+<title>RpcLoop</title>
+<!-- stdin -->
+<g id="node1" class="node">
+<title>stdin</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="26.5" y="-458" width="316" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="30.5" y="-441.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">stdin</text>
+<text text-anchor="start" x="30.5" y="-431" font-family="Noto Sans Thai" font-size="10.00">One line of JSON command (with id)</text>
+</g>
+<!-- reader -->
+<g id="node2" class="node">
+<title>reader</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="0" y="-377" width="369" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4.5" y="-360.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">attachJsonlLineReader</text>
+<text text-anchor="start" x="4.5" y="-350" font-family="Noto Sans Thai" font-size="10.00">Reads one newline-delimited line at a time</text>
+</g>
+<!-- stdin&#45;&gt;reader -->
+<g id="edge1" class="edge">
+<title>stdin&#45;&gt;reader</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M184.5,-421.86C184.5,-411.2 184.5,-397.29 184.5,-385.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="187.3,-385.11 184.5,-377.11 181.7,-385.11 187.3,-385.11"/>
+</g>
+<!-- dispatch -->
+<g id="node3" class="node">
+<title>dispatch</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="44.5" y="-296" width="280" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="48.5" y="-279.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">handleCommand switch</text>
+<text text-anchor="start" x="48.5" y="-269" font-family="Noto Sans Thai" font-size="10.00">Dispatches on command.type → prompt / interrupt / ...</text>
+</g>
+<!-- reader&#45;&gt;dispatch -->
+<g id="edge2" class="edge">
+<title>reader&#45;&gt;dispatch</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M184.5,-340.86C184.5,-330.2 184.5,-316.29 184.5,-304.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="187.3,-304.11 184.5,-296.11 181.7,-304.11 187.3,-304.11"/>
+</g>
+<!-- session -->
+<g id="node4" class="node">
+<title>session</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="15" y="-215" width="339" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="19.5" y="-198.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">AgentSession</text>
+<text text-anchor="start" x="19.5" y="-188" font-family="Noto Sans Thai" font-size="10.00">session.prompt(...) · the same core every mode uses</text>
+</g>
+<!-- dispatch&#45;&gt;session -->
+<g id="edge3" class="edge">
+<title>dispatch&#45;&gt;session</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M184.5,-259.86C184.5,-249.2 184.5,-235.29 184.5,-223.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="187.3,-223.11 184.5,-215.11 181.7,-223.11 187.3,-223.11"/>
+</g>
+<!-- out -->
+<g id="node6" class="node">
+<title>out</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="76.5" y="-42" width="216" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="80.5" y="-27.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">stdout</text>
+<text text-anchor="start" x="80.5" y="-17" font-family="Noto Sans Thai" font-size="10.00">serializeJsonLine(event) + RpcResponse</text>
+<text text-anchor="start" x="80.5" y="-7" font-family="Noto Sans Thai" font-size="10.00">(response tied back by id)</text>
+</g>
+<!-- dispatch&#45;&gt;out -->
+<g id="edge6" class="edge">
+<title>dispatch&#45;&gt;out</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M304.94,-259.91C329.79,-250.63 353.06,-236.49 368.5,-215 391.48,-183.01 357.6,-106.84 339.5,-87 322.38,-68.23 298.97,-54.71 275.53,-45.03"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="276.4,-42.37 267.93,-42.03 274.34,-47.57 276.4,-42.37"/>
+<text text-anchor="middle" x="435.5" y="-148.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">response (same id)</text>
+</g>
+<!-- events -->
+<g id="node5" class="node">
+<title>events</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="44" y="-123" width="281" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="48.5" y="-106.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">session.subscribe</text>
+<text text-anchor="start" x="48.5" y="-96" font-family="Noto Sans Thai" font-size="10.00">Every event flows out of the stream</text>
+</g>
+<!-- session&#45;&gt;events -->
+<g id="edge4" class="edge">
+<title>session&#45;&gt;events</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M184.5,-178.65C184.5,-165.32 184.5,-146.72 184.5,-131.68"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="187.3,-131.3 184.5,-123.3 181.7,-131.3 187.3,-131.3"/>
+</g>
+<!-- events&#45;&gt;out -->
+<g id="edge5" class="edge">
+<title>events&#45;&gt;out</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M184.5,-86.61C184.5,-76.07 184.5,-62.37 184.5,-50.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="187.3,-50.26 184.5,-42.26 181.7,-50.26 187.3,-50.26"/>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 19.1</b> — The RPC cycle — a JSON command from stdin → the handleCommand switch → AgentSession.prompt → every event gets serialized as a JSON line back out over stdout, with the response tied back by the same id</figcaption></figure>
+<div class="note"><span class="note-t">One Stream, Three Modes</span>As you saw in <a href="05-streaming.html">Chapter 5</a>, the event stream is a stable seam. Interactive mode turns events into TUI drawing, print mode waits for the final event and then prints it, and RPC turns events straight into JSON lines. All three consume the same <code>session.subscribe</code> — the agent core knows nothing about presentation at all. That's why Pi can serve as a programmable backend for other UIs without ever touching the core.</div>
+
+<h2>SDK: Embedding Pi's Agent Loop</h2>
+<p>The second door is the SDK. Its entry point is <code>createAgentSession()</code> in <code>src/core/sdk.ts</code> — a single function that assembles an <code>Agent</code> (from pi-agent-core) together with the callbacks Pi owns, then hands it off to an <code>AgentSession</code> that Pi owns as well. The heart of it is how it builds the <code>Agent</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/sdk.ts:293" title="เปิดไฟล์นี้ที่บรรทัด 293 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/sdk.ts</span><span class="snip-lines">:293–333</span>
+    </a>
+    <span class="snip-cap">createAgentSession — builds the Agent, with streamFn resolving the apiKey from ModelRegistry and calling pi-ai's streamSimple</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 292;"><code><span class="cl">agent = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Agent</span>({</span><span class="cl">	<span class="hljs-attr">initialState</span>: {</span><span class="cl">		<span class="hljs-attr">systemPrompt</span>: <span class="hljs-string">&quot;&quot;</span>,</span><span class="cl">		model,</span><span class="cl">		thinkingLevel,</span><span class="cl">		<span class="hljs-attr">tools</span>: [],</span><span class="cl">	},</span><span class="cl">	<span class="hljs-attr">convertToLlm</span>: convertToLlmWithBlockImages,</span><span class="cl">	<span class="hljs-attr">streamFn</span>: <span class="hljs-title function_">async</span> (model, context, options) =&gt; {</span><span class="cl">		<span class="hljs-keyword">const</span> auth = <span class="hljs-keyword">await</span> modelRegistry.<span class="hljs-title function_">getApiKeyAndHeaders</span>(model);</span><span class="cl">		<span class="hljs-keyword">if</span> (!auth.<span class="hljs-property">ok</span>) {</span><span class="cl">			<span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(auth.<span class="hljs-property">error</span>);</span><span class="cl">		}</span><span class="cl">		<span class="hljs-keyword">const</span> env = auth.<span class="hljs-property">env</span> || options?.<span class="hljs-property">env</span> ? { ...(auth.<span class="hljs-property">env</span> ?? {}), ...(options?.<span class="hljs-property">env</span> ?? {}) } : <span class="hljs-literal">undefined</span>;</span><span class="cl">		<span class="hljs-keyword">const</span> providerRetrySettings = settingsManager.<span class="hljs-title function_">getProviderRetrySettings</span>();</span><span class="cl">		<span class="hljs-keyword">const</span> httpIdleTimeoutMs = settingsManager.<span class="hljs-title function_">getHttpIdleTimeoutMs</span>();</span><span class="cl">		<span class="hljs-comment">// SDKs treat timeout=0 as 0ms (immediate timeout), not &quot;no timeout&quot;.</span></span><span class="cl">		<span class="hljs-comment">// Use max int32 to effectively disable the timeout.</span></span><span class="cl">		<span class="hljs-keyword">const</span> effectiveTimeoutMs = httpIdleTimeoutMs === <span class="hljs-number">0</span> ? <span class="hljs-number">2147483647</span> : httpIdleTimeoutMs;</span><span class="cl">		<span class="hljs-keyword">const</span> timeoutMs = options?.<span class="hljs-property">timeoutMs</span> ?? providerRetrySettings.<span class="hljs-property">timeoutMs</span> ?? effectiveTimeoutMs;</span><span class="cl">		<span class="hljs-keyword">const</span> websocketConnectTimeoutMs =</span><span class="cl">			options?.<span class="hljs-property">websocketConnectTimeoutMs</span> ?? settingsManager.<span class="hljs-title function_">getWebSocketConnectTimeoutMs</span>();</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-title function_">streamSimple</span>(model, context, {</span><span class="cl">			...options,</span><span class="cl">			<span class="hljs-attr">apiKey</span>: auth.<span class="hljs-property">apiKey</span>,</span><span class="cl">			env,</span><span class="cl">			timeoutMs,</span><span class="cl">			websocketConnectTimeoutMs,</span><span class="cl">			<span class="hljs-attr">maxRetries</span>: options?.<span class="hljs-property">maxRetries</span> ?? providerRetrySettings.<span class="hljs-property">maxRetries</span>,</span><span class="cl">			<span class="hljs-attr">maxRetryDelayMs</span>: options?.<span class="hljs-property">maxRetryDelayMs</span> ?? providerRetrySettings.<span class="hljs-property">maxRetryDelayMs</span>,</span><span class="cl">			<span class="hljs-attr">headers</span>: <span class="hljs-title function_">mergeProviderAttributionHeaders</span>(</span><span class="cl">				model,</span><span class="cl">				settingsManager,</span><span class="cl">				options?.<span class="hljs-property">sessionId</span>,</span><span class="cl">				auth.<span class="hljs-property">headers</span>,</span><span class="cl">				options?.<span class="hljs-property">headers</span>,</span><span class="cl">			),</span><span class="cl">		});</span><span class="cl">	},</span><span class="cl">	<span class="hljs-attr">onPayload</span>: <span class="hljs-title function_">async</span> (payload, _model) =&gt; {</span><span class="cl">		<span class="hljs-keyword">const</span> runner = extensionRunnerRef.<span class="hljs-property">current</span>;</span></code></pre></div>
+</figure>
+<p><code>streamFn</code> is the callback that resolves the apiKey and headers from <code>ModelRegistry</code> and calls pi-ai's <code>streamSimple</code> — this is the point where the neutral agent loop (which knows nothing about providers) meets the actual LLM layer. The other three callbacks are <strong>the seams where the extension runner inserts itself</strong>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/sdk.ts:332" title="เปิดไฟล์นี้ที่บรรทัด 332 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/sdk.ts</span><span class="snip-lines">:332–355</span>
+    </a>
+    <span class="snip-cap">onPayload / onResponse / transformContext — the seams where the extension runner intercepts before_provider_request, after_provider_response, and context</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 331;"><code><span class="cl"><span class="hljs-attr">onPayload</span>: <span class="hljs-title function_">async</span> (payload, _model) =&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> runner = extensionRunnerRef.<span class="hljs-property">current</span>;</span><span class="cl">	<span class="hljs-keyword">if</span> (!runner?.<span class="hljs-title function_">hasHandlers</span>(<span class="hljs-string">&quot;before_provider_request&quot;</span>)) {</span><span class="cl">		<span class="hljs-keyword">return</span> payload;</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">return</span> runner.<span class="hljs-title function_">emitBeforeProviderRequest</span>(payload);</span><span class="cl">},</span><span class="cl"><span class="hljs-attr">onResponse</span>: <span class="hljs-title function_">async</span> (response, _model) =&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> runner = extensionRunnerRef.<span class="hljs-property">current</span>;</span><span class="cl">	<span class="hljs-keyword">if</span> (!runner?.<span class="hljs-title function_">hasHandlers</span>(<span class="hljs-string">&quot;after_provider_response&quot;</span>)) {</span><span class="cl">		<span class="hljs-keyword">return</span>;</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">await</span> runner.<span class="hljs-title function_">emit</span>({</span><span class="cl">		<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;after_provider_response&quot;</span>,</span><span class="cl">		<span class="hljs-attr">status</span>: response.<span class="hljs-property">status</span>,</span><span class="cl">		<span class="hljs-attr">headers</span>: response.<span class="hljs-property">headers</span>,</span><span class="cl">	});</span><span class="cl">},</span><span class="cl"><span class="hljs-attr">sessionId</span>: sessionManager.<span class="hljs-title function_">getSessionId</span>(),</span><span class="cl"><span class="hljs-attr">transformContext</span>: <span class="hljs-title function_">async</span> (messages) =&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> runner = extensionRunnerRef.<span class="hljs-property">current</span>;</span><span class="cl">	<span class="hljs-keyword">if</span> (!runner) <span class="hljs-keyword">return</span> messages;</span><span class="cl">	<span class="hljs-keyword">return</span> runner.<span class="hljs-title function_">emitContext</span>(messages);</span><span class="cl">},</span></code></pre></div>
+</figure>
+<p><code>onPayload</code> calls <code>emitBeforeProviderRequest</code> (the <code>before_provider_request</code> hook), <code>onResponse</code> calls the <code>after_provider_response</code> hook, and <code>transformContext</code> calls <code>emitContext</code> (the <code>context</code> hook). Notice that all three check <code>hasHandlers</code> first — if no extension has bound that hook, it just returns the original value without doing any extra work. This is where the hook lifecycle from <a href="17-extensions.html">Chapter 17</a> connects to the real agent loop.</p>
+<h2>One Composition, Shared by Every Mode</h2>
+<p>The single most important point in this chapter is that <strong>RPC and the SDK aren't separate codebases</strong>. Both of them (and interactive/print mode too) build their session from the exact same <code>createAgentSession()</code>. What differs is <em>who consumes the events</em> and <em>who feeds in the input</em> — RPC uses stdin/stdout, the SDK leaves that to your own code, interactive mode uses the TUI.</p>
+<p>This is the <strong>inversion of control</strong> that sits at the architectural core of the whole book: <strong>pi-agent-core owns the loop</strong> (the turn loop that keeps going until the agent says it's done — there's no max-steps knob), while <strong>pi-coding-agent owns I/O, persistence, and extensibility</strong>, injecting behavior through the <code>Agent</code>'s callbacks and subscribing to events on the way back out. Pi never writes its own loop. It <em>configures</em> the loop that pi-agent-core hands it.</p>
+<div class="note"><span class="note-t">Why IoC Matters</span>Because the loop lives in exactly one place, changing agent behavior never means touching loop code — just swap a callback or add an extension that binds a hook. Persistence becomes a side effect of the event stream (saved on <code>message_end</code>), hooks become seams inside callbacks, and supporting four different modes becomes purely a question of "who's listening to events." That simplicity is what lets Pi be both <em>small</em> and <em>extensible</em> at the same time.</div>
+
+<p>That closes Part VI — we've now seen the full picture of how Pi delivers extensibility both from the inside (hooks, Skills, commands) and from the outside (RPC, SDK), all built on the same handful of primitives and the same composition. In Part VII, we'll step back and look at the big picture: the <strong>design patterns</strong> that run through every layer of Pi, and the lessons you can carry forward into building your own agent. Up next, <a href="20-patterns.html">Chapter 20</a>.</p>
+
+<nav class="chnav"><a class="prev" href="18-skills.html"><span class="dir">← Previous</span><span class="t">Skills, Slash Commands, Keybindings</span></a><a class="next" href="20-patterns.html"><span class="dir">Next →</span><span class="t">Design Patterns and Lessons</span></a></nav>
+</article></main>

@@ -1,0 +1,209 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 4 · บทที่ 11</p>
+<h1>สถาปัตยกรรมเครื่องมือ</h1>
+<p class="lead">เครื่องมือ (tool) คือมือและเท้าของ coding agent — เป็นสิ่งเดียวที่ทำให้โมเดลลงมือกับโลกจริงได้ ไม่ใช่แค่พูด บทนี้เปิด Part IV ด้วยการเจาะสัญญาที่ Pi ยื่นให้โมเดล นั่นคือ <code>ToolDefinition</code> ตัวเดียวที่ครอบทั้ง 7 เครื่องมือในตัว การลงทะเบียนแบบ definition-first และคิวเล็ก ๆ ที่ป้องกันไม่ให้การแก้ไฟล์เดียวกันพร้อมกันทำลายกันเอง</p>
+
+<h2>สัญญาเดียว: ToolDefinition</h2>
+<p>ทุกเครื่องมือใน Pi — ทั้งที่มากับตัวและที่ extension เพิ่มเข้ามา — ล้วนเป็นออบเจ็กต์ที่ทำตาม interface เดียวชื่อ <code>ToolDefinition&lt;TParams, TDetails, TState&gt;</code> สาม type parameter นี้แยกความรับผิดชอบชัดเจน: <code>TParams</code> คือ schema ของอาร์กิวเมนต์ที่โมเดลส่งมา, <code>TDetails</code> คือข้อมูลเสริมที่ผลลัพธ์พกไปให้ UI, และ <code>TState</code> คือสถานะที่ renderer ฝั่ง TUI ใช้ได้</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/extensions/types.ts:435" title="เปิดไฟล์นี้ที่บรรทัด 435 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/extensions/types.ts</span><span class="snip-lines">:435–470</span>
+    </a>
+    <span class="snip-cap">ToolDefinition — ฟิลด์แกน: name/label/description, promptSnippet/promptGuidelines, TypeBox parameters, executionMode, prepareArguments แล้วจึง execute</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 434;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolDefinition</span>&lt;<span class="hljs-title class_">TParams</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">TSchema</span> = <span class="hljs-title class_">TSchema</span>, <span class="hljs-title class_">TDetails</span> = <span class="hljs-built_in">unknown</span>, <span class="hljs-title class_">TState</span> = <span class="hljs-built_in">any</span>&gt; {</span><span class="cl">	<span class="hljs-comment">/** Tool name (used in LLM tool calls) */</span></span><span class="cl">	<span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-comment">/** Human-readable label for UI */</span></span><span class="cl">	<span class="hljs-attr">label</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-comment">/** Description for LLM */</span></span><span class="cl">	<span class="hljs-attr">description</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-comment">/** Optional one-line snippet for the Available tools section in the default system prompt. Custom tools are omitted from that section when this is not provided. */</span></span><span class="cl">	promptSnippet?: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-comment">/** Optional guideline bullets appended to the default system prompt Guidelines section when this tool is active. */</span></span><span class="cl">	promptGuidelines?: <span class="hljs-built_in">string</span>[];</span><span class="cl">	<span class="hljs-comment">/** Parameter schema (TypeBox) */</span></span><span class="cl">	<span class="hljs-attr">parameters</span>: <span class="hljs-title class_">TParams</span>;</span><span class="cl">	<span class="hljs-comment">/** Controls whether ToolExecutionComponent renders the standard colored shell or the tool renders its own framing. */</span></span><span class="cl">	renderShell?: <span class="hljs-string">&quot;default&quot;</span> | <span class="hljs-string">&quot;self&quot;</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">/** Optional compatibility shim to prepare raw tool call arguments before schema validation. Must return an object conforming to TParams. */</span></span><span class="cl">	prepareArguments?: <span class="hljs-function">(<span class="hljs-params"><span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span></span>) =&gt;</span> <span class="hljs-title class_">Static</span>&lt;<span class="hljs-title class_">TParams</span>&gt;;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * Per-tool execution mode override.</span></span><span class="cl"><span class="hljs-comment">	 * - &quot;sequential&quot;: this tool must execute one at a time with other tool calls.</span></span><span class="cl"><span class="hljs-comment">	 * - &quot;parallel&quot;: this tool can execute concurrently with other tool calls.</span></span><span class="cl"><span class="hljs-comment">	 *</span></span><span class="cl"><span class="hljs-comment">	 * If omitted, the default execution mode applies.</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	executionMode?: <span class="hljs-title class_">ToolExecutionMode</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">/** Execute the tool. */</span></span><span class="cl">	<span class="hljs-title function_">execute</span>(</span><span class="cl">		<span class="hljs-attr">toolCallId</span>: <span class="hljs-built_in">string</span>,</span><span class="cl">		<span class="hljs-attr">params</span>: <span class="hljs-title class_">Static</span>&lt;<span class="hljs-title class_">TParams</span>&gt;,</span><span class="cl">		<span class="hljs-attr">signal</span>: <span class="hljs-title class_">AbortSignal</span> | <span class="hljs-literal">undefined</span>,</span><span class="cl">		<span class="hljs-attr">onUpdate</span>: <span class="hljs-title class_">AgentToolUpdateCallback</span>&lt;<span class="hljs-title class_">TDetails</span>&gt; | <span class="hljs-literal">undefined</span>,</span><span class="cl">		<span class="hljs-attr">ctx</span>: <span class="hljs-title class_">ExtensionContext</span>,</span><span class="cl">	): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">AgentToolResult</span>&lt;<span class="hljs-title class_">TDetails</span>&gt;&gt;;</span></code></pre></div>
+</figure>
+<p>ฟิลด์แต่ละกลุ่มตอบคนละคำถาม <code>name</code>/<code>label</code>/<code>description</code> คือสิ่งที่โมเดลเห็น (name ใช้ในการเรียก, description บอกว่าเครื่องมือทำอะไร) ส่วน <code>promptSnippet</code> และ <code>promptGuidelines</code> เป็นข้อความสั้น ๆ ที่ถูกฉีดเข้าไปในหมวด &quot;Available tools&quot; และ &quot;Guidelines&quot; ของ system prompt เริ่มต้น — จุดสำคัญคือถ้าเครื่องมือกำหนดเองไม่ระบุ <code>promptSnippet</code> มันจะถูก <strong>ตัดออกจากหมวดนั้นทั้งหมด</strong> ทำให้ system prompt แคบตามที่ปรัชญา Pi ต้องการ (system prompt + tool definitions ทั้งชุดต่ำกว่า 1000 โทเคน)</p>
+<p><code>parameters</code> เป็น TypeBox schema เหมือนที่เห็นใน <a href="05-streaming.html">บทที่ 5</a> ให้ทั้ง schema สำหรับส่งโมเดลและ type ฝั่ง TypeScript จากนิยามเดียว ส่วน <code>execute</code> เป็น async ที่รับ 5 อาร์กิวเมนต์: <code>toolCallId</code>, <code>params</code> (ที่ผ่าน validate แล้ว), <code>signal</code> สำหรับ abort, <code>onUpdate</code> สำหรับสตรีมผลระหว่างทาง และตัวที่ห้า <code>ctx: ExtensionContext</code> — จุดเชื่อมที่ทำให้ execute เข้าถึงบริบทของ session ที่กำลังรันได้จริง</p>
+<div class="note"><span class="note-t">prepareArguments: ด่านทนความเพี้ยน</span>ก่อนที่อาร์กิวเมนต์ดิบจากโมเดลจะถูก validate กับ schema เครื่องมือมีโอกาสรัน <code>prepareArguments</code> ก่อน — เป็น compat shim ที่แปลงรูปแบบเพี้ยน ๆ ที่บางโมเดลชอบส่ง (เช่น ส่งฟิลด์ <code>edits</code> มาเป็นสตริง JSON แทน array) ให้กลับมาถูกต้อง มันทำงาน <em>ก่อน</em> การตรวจ schema เสมอ ดังนั้นความยืดหยุ่นตรงนี้จึงไม่ทำให้ contract ที่เหลือหลวมลง</div>
+
+<h2>7 เครื่องมือในตัว</h2>
+<p>Pi มาพร้อมเครื่องมือแค่ 7 ตัว รวมเป็น union <code>ToolName = &quot;read&quot; | &quot;bash&quot; | &quot;edit&quot; | &quot;write&quot; | &quot;grep&quot; | &quot;find&quot; | &quot;ls&quot;</code> สามตัวแรก (read, write, edit) บวก bash คือแกนที่ทำให้ agent ทำงานได้จริง ส่วน grep/find/ls เป็นชุด read-only ที่ช่วยสำรวจโค้ดเบส Pi จัดกลุ่มผ่าน factory สามตัว: <code>createCodingTools</code> (ชุดเต็มที่แก้ไฟล์ได้), <code>createReadOnlyTools</code> (เฉพาะอ่าน/ค้น) และ <code>createAllToolDefinitions</code> การแยกแบบนี้ทำให้โหมดที่ปลอดภัยกว่า (เช่น review) ประกอบ agent ที่แตะไฟล์ไม่ได้เลยได้ทันที</p>
+<p>แต่ละไฟล์เครื่องมือ (เช่น <code>edit.ts</code>) ยังออกแบบให้ I/O เปลี่ยนทางได้ผ่าน interface <code>EditOperations</code> — การอ่าน/เขียนจริงถูกดันออกไปเป็น dependency ที่ inject ได้ ทำให้ทดสอบได้ง่ายและ extension redirect ปลายทางได้</p>
+<h2>definition-first registry</h2>
+<p>หัวใจของการลงทะเบียนอยู่ที่ <code>wrapToolDefinition</code> มันแปลง <code>ToolDefinition</code> ให้เป็น <code>AgentTool</code> ที่ agent-core เข้าใจ โดย <strong>closes over ตัว <code>ctxFactory</code></strong> — ฟังก์ชันที่ผลิต <code>ExtensionContext</code> สด ๆ ในตอนที่ execute ถูกเรียก ไม่ใช่ตอนลงทะเบียน จึงมั่นใจได้ว่า execute เห็นบริบทของ session ปัจจุบันเสมอ แม้ session จะถูก fork หรือ switch ไปแล้ว</p>
+<p>จุดที่ประณีตกว่าคือทิศทางกลับ: เมื่อผู้เรียกส่ง <code>AgentTool</code> แบบธรรมดา (ที่ไม่มี prompt metadata หรือ renderer) มา override เครื่องมือในตัว Pi ไม่เก็บมันไว้ดิบ ๆ แต่ <strong>re-synthesize กลับเป็น <code>ToolDefinition</code></strong> ผ่าน <code>createToolDefinitionFromAgentTool</code> เหตุผลคือ registry ภายในของ AgentSession เป็น definition-first ล้วน — ถ้าปล่อยให้ AgentTool ดิบ ๆ อยู่ในระบบ prompt snippet, guidelines และ renderer จะหายไป การบังคับให้ทุกอย่างเป็น <code>ToolDefinition</code> จึงรับประกันว่าคุณสมบัติเหล่านี้อยู่รอดเสมอไม่ว่าเครื่องมือจะเข้าระบบทางไหน</p>
+<h2>จาก tool call ถึงผลลัพธ์</h2>
+<p>เมื่อโมเดลปล่อย tool call ออกมา มันไม่ได้วิ่งตรงเข้า execute แต่ผ่านสายพานที่มี hook คั่นหัวท้าย แผนภาพต่อไปนี้กางทั้งเส้นทาง:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: ToolDispatch Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 641.00 641.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 637)">
+<title>ToolDispatch</title>
+<!-- call -->
+<g id="node1" class="node">
+<title>call</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="179.5" y="-633" width="189" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="184" y="-616.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">tool call จากโมเดล</text>
+<text text-anchor="start" x="184" y="-606" font-family="Noto Sans Thai" font-size="10.00">name + arguments ดิบ</text>
+</g>
+<!-- before -->
+<g id="node2" class="node">
+<title>before</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="178" y="-552" width="192" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="182" y="-535.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">hook: tool_call</text>
+<text text-anchor="start" x="182" y="-525" font-family="Noto Sans Thai" font-size="10.00">แก้ input ได้ · block ได้</text>
+</g>
+<!-- call&#45;&gt;before -->
+<g id="edge1" class="edge">
+<title>call&#45;&gt;before</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M274,-596.86C274,-586.2 274,-572.29 274,-560.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="276.8,-560.11 274,-552.11 271.2,-560.11 276.8,-560.11"/>
+</g>
+<!-- prep -->
+<g id="node3" class="node">
+<title>prep</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="189.5" y="-471" width="169" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="194" y="-454.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">prepareArguments</text>
+<text text-anchor="start" x="194" y="-444" font-family="Noto Sans Thai" font-size="10.00">compat shim ก่อน validate</text>
+</g>
+<!-- before&#45;&gt;prep -->
+<g id="edge2" class="edge">
+<title>before&#45;&gt;prep</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M274,-515.86C274,-505.2 274,-491.29 274,-479.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="276.8,-479.11 274,-471.11 271.2,-479.11 276.8,-479.11"/>
+</g>
+<!-- valid -->
+<g id="node4" class="node">
+<title>valid</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="274,-390 254,-370 274,-350 294,-370 274,-390"/>
+<text text-anchor="start" x="124" y="-403.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">ผ่าน schema?</text>
+<text text-anchor="start" x="138.5" y="-393" font-family="Noto Sans Thai" font-size="10.00">TypeBox parameters</text>
+</g>
+<!-- prep&#45;&gt;valid -->
+<g id="edge3" class="edge">
+<title>prep&#45;&gt;valid</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M274,-434.82C274,-424.18 274,-410.28 274,-398.17"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="276.8,-398.14 274,-390.14 271.2,-398.14 276.8,-398.14"/>
+</g>
+<!-- err -->
+<g id="node5" class="node">
+<title>err</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="136" y="-292" width="152" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="140" y="-275.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">คืน error result</text>
+<text text-anchor="start" x="140" y="-265" font-family="Noto Sans Thai" font-size="10.00">ไม่เรียก execute</text>
+</g>
+<!-- valid&#45;&gt;err -->
+<g id="edge4" class="edge">
+<title>valid&#45;&gt;err</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M259.45,-364.38C244.02,-358.61 220.45,-347.1 210,-328 205.47,-319.71 204.89,-309.55 205.82,-300.36"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="208.62,-300.59 207.04,-292.26 203.08,-299.76 208.62,-300.59"/>
+<text text-anchor="middle" x="255" y="-319.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่ผ่าน</text>
+</g>
+<!-- mode -->
+<g id="node6" class="node">
+<title>mode</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="337,-294 317,-274 337,-254 357,-274 337,-294"/>
+<text text-anchor="start" x="357" y="-267.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">executionMode?</text>
+<text text-anchor="start" x="357" y="-257" font-family="Noto Sans Thai" font-size="10.00">parallel (ดีฟอลต์) หรือ sequential</text>
+</g>
+<!-- valid&#45;&gt;mode -->
+<g id="edge5" class="edge">
+<title>valid&#45;&gt;mode</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M282.01,-357.96C287.92,-349.76 296.08,-338.27 303,-328 310.57,-316.77 318.78,-303.99 325.23,-293.79"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="327.69,-295.15 329.59,-286.89 322.95,-292.16 327.69,-295.15"/>
+<text text-anchor="middle" x="337" y="-319.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ผ่าน</text>
+</g>
+<!-- par -->
+<g id="node7" class="node">
+<title>par</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="0" y="-198" width="342" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-181.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">execute ขนาน</text>
+<text text-anchor="start" x="4" y="-171" font-family="Noto Sans Thai" font-size="10.00">หลายเครื่องมือพร้อมกัน · ctx สด</text>
+</g>
+<!-- mode&#45;&gt;par -->
+<g id="edge6" class="edge">
+<title>mode&#45;&gt;par</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M324.52,-266.09C300.28,-252.65 245.93,-222.53 208.85,-201.98"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="210.04,-199.43 201.68,-198.01 207.32,-204.33 210.04,-199.43"/>
+<text text-anchor="middle" x="279.5" y="-223.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">parallel</text>
+</g>
+<!-- seq -->
+<g id="node8" class="node">
+<title>seq</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="371" y="-198" width="262" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="375" y="-181.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">execute ทีละตัว</text>
+<text text-anchor="start" x="375" y="-171" font-family="Noto Sans Thai" font-size="10.00">รอคิว · file&#45;mutation queue ตาม realpath</text>
+</g>
+<!-- mode&#45;&gt;seq -->
+<g id="edge7" class="edge">
+<title>mode&#45;&gt;seq</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M349.4,-266.09C373.5,-252.65 427.52,-222.53 464.37,-201.98"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="465.88,-204.35 471.5,-198.01 463.15,-199.46 465.88,-204.35"/>
+<text text-anchor="middle" x="458" y="-223.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">sequential</text>
+</g>
+<!-- after -->
+<g id="node9" class="node">
+<title>after</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="251.5" y="-117" width="169" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="256" y="-100.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">hook: tool_result</text>
+<text text-anchor="start" x="256" y="-90" font-family="Noto Sans Thai" font-size="10.00">แก้ content / details / isError</text>
+</g>
+<!-- par&#45;&gt;after -->
+<g id="edge8" class="edge">
+<title>par&#45;&gt;after</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M206.8,-161.86C232.1,-149.75 266.13,-133.45 292.92,-120.63"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="294.26,-123.09 300.27,-117.11 291.84,-118.04 294.26,-123.09"/>
+</g>
+<!-- seq&#45;&gt;after -->
+<g id="edge9" class="edge">
+<title>seq&#45;&gt;after</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M465.98,-161.86C440.53,-149.75 406.29,-133.45 379.34,-120.63"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="380.38,-118.02 371.95,-117.11 377.97,-123.07 380.38,-118.02"/>
+</g>
+<!-- done -->
+<g id="node10" class="node">
+<title>done</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="182" y="-36" width="308" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="186" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">split result</text>
+<text text-anchor="start" x="186" y="-9" font-family="Noto Sans Thai" font-size="10.00">content สำหรับ LLM · details สำหรับ UI</text>
+</g>
+<!-- after&#45;&gt;done -->
+<g id="edge10" class="edge">
+<title>after&#45;&gt;done</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M336,-80.86C336,-70.2 336,-56.29 336,-44.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="338.8,-44.11 336,-36.11 333.2,-44.11 338.8,-44.11"/>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 11.1</b> — เส้นทางของ tool call — hook tool_call → prepareArguments → validate schema → execute (parallel ดีฟอลต์ / sequential เป็นชุด) → hook tool_result → split result</figcaption></figure>
+<p>ก่อน execute จะถูกเรียก hook <code>tool_call</code> ได้สิทธิ์แก้ input หรือ <code>block</code> การเรียกทั้งหมด (รายละเอียด hook lifecycle อยู่ใน <a href="17-extensions.html">บทที่ 17</a>) จากนั้น <code>prepareArguments</code> และการ validate schema ทำงานตามลำดับ ถ้า validate ไม่ผ่าน Pi คืน error result กลับให้โมเดลโดยไม่แตะ execute เลย เมื่อผ่านแล้ว <code>executionMode</code> ของเครื่องมือกำหนดว่ามันรันขนานกับ tool call อื่นได้ (<code>&quot;parallel&quot;</code> ซึ่งเป็นดีฟอลต์) หรือต้องรันทีละตัว (<code>&quot;sequential&quot;</code>) หลัง execute เสร็จ hook <code>tool_result</code> มีโอกาสสุดท้ายในการแก้ <code>content</code>, <code>details</code> หรือ <code>isError</code> ก่อนส่งกลับ</p>
+<h2>คิวการแก้ไฟล์: ขนานแต่ไม่ชนกัน</h2>
+<p>ดีฟอลต์ที่ให้ tool call รันขนานกันเปิดปัญหาหนึ่ง: ถ้าโมเดลสั่งแก้ไฟล์เดียวกันสองครั้งพร้อมกัน การเขียนทับกันจะทำให้ผลลัพธ์เพี้ยน Pi แก้ด้วยคิวเล็ก ๆ ที่คั่นเฉพาะการแก้ไฟล์ <strong>เดียวกัน</strong> เท่านั้น:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/tools/file-mutation-queue.ts:32" title="เปิดไฟล์นี้ที่บรรทัด 32 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/tools/file-mutation-queue.ts</span><span class="snip-lines">:32–61</span>
+    </a>
+    <span class="snip-cap">withFileMutationQueue — serialize การแก้ไฟล์เดียวกัน (คีย์ด้วย realpath) ส่วนไฟล์ต่างกันยังรันขนาน</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 31;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> withFileMutationQueue&lt;T&gt;(<span class="hljs-attr">filePath</span>: <span class="hljs-built_in">string</span>, <span class="hljs-attr">fn</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-title class_">Promise</span>&lt;T&gt;): <span class="hljs-title class_">Promise</span>&lt;T&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> registration = registrationQueue.<span class="hljs-title function_">then</span>(<span class="hljs-title function_">async</span> () =&gt; {</span><span class="cl">		<span class="hljs-keyword">const</span> key = <span class="hljs-keyword">await</span> <span class="hljs-title function_">getMutationQueueKey</span>(filePath);</span><span class="cl">		<span class="hljs-keyword">const</span> currentQueue = fileMutationQueues.<span class="hljs-title function_">get</span>(key) ?? <span class="hljs-title class_">Promise</span>.<span class="hljs-title function_">resolve</span>();</span><span class="cl">&nbsp;</span><span class="cl">		<span class="hljs-keyword">let</span> releaseNext!: <span class="hljs-function">() =&gt;</span> <span class="hljs-built_in">void</span>;</span><span class="cl">		<span class="hljs-keyword">const</span> nextQueue = <span class="hljs-keyword">new</span> <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">void</span>&gt;(<span class="hljs-function">(<span class="hljs-params">resolveQueue</span>) =&gt;</span> {</span><span class="cl">			releaseNext = resolveQueue;</span><span class="cl">		});</span><span class="cl">		<span class="hljs-keyword">const</span> chainedQueue = currentQueue.<span class="hljs-title function_">then</span>(<span class="hljs-function">() =&gt;</span> nextQueue);</span><span class="cl">		fileMutationQueues.<span class="hljs-title function_">set</span>(key, chainedQueue);</span><span class="cl">&nbsp;</span><span class="cl">		<span class="hljs-keyword">return</span> { key, currentQueue, chainedQueue, releaseNext };</span><span class="cl">	});</span><span class="cl">	registrationQueue = registration.<span class="hljs-title function_">then</span>(</span><span class="cl">		<span class="hljs-function">() =&gt;</span> <span class="hljs-literal">undefined</span>,</span><span class="cl">		<span class="hljs-function">() =&gt;</span> <span class="hljs-literal">undefined</span>,</span><span class="cl">	);</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> { key, currentQueue, chainedQueue, releaseNext } = <span class="hljs-keyword">await</span> registration;</span><span class="cl">	<span class="hljs-keyword">await</span> currentQueue;</span><span class="cl">	<span class="hljs-keyword">try</span> {</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-keyword">await</span> <span class="hljs-title function_">fn</span>();</span><span class="cl">	} <span class="hljs-keyword">finally</span> {</span><span class="cl">		<span class="hljs-title function_">releaseNext</span>();</span><span class="cl">		<span class="hljs-keyword">if</span> (fileMutationQueues.<span class="hljs-title function_">get</span>(key) === chainedQueue) {</span><span class="cl">			fileMutationQueues.<span class="hljs-title function_">delete</span>(key);</span><span class="cl">		}</span><span class="cl">	}</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p><code>withFileMutationQueue</code> ใช้ <strong>realpath</strong> เป็นคีย์ — จุดนี้สำคัญเพราะมันยุบ symlink ทำให้ path สองอันที่ชี้ไฟล์เดียวกันถูกจัดเข้าคิวเดียวกัน แต่ละคีย์มี promise chain ของตัวเอง: การแก้ครั้งใหม่ต้องรอครั้งก่อนบนไฟล์เดียวกันจบ (<code>await currentQueue</code>) แต่ไฟล์คนละตัวไม่แชร์คิว จึงยังรันขนานได้เต็มที่ ผลลัพธ์คือ <strong>ขนานสูงสุดโดยไม่มี race บนไฟล์เดียว</strong> — ปลอดภัยพอดีในจุดที่จำเป็น โดยไม่ทิ้ง throughput ของการทำงานแบบขนานทั้งหมด</p>
+<h2>ผลลัพธ์ที่แยกสองหน้า</h2>
+<p>รายละเอียดสุดท้ายที่ส่งผลถึงคุณภาพของ agent คือ Pi ใช้ <strong>structured split tool results</strong> — ผลลัพธ์หนึ่งชิ้นพกเนื้อหาสองชุด: <code>content</code> ที่ป้อนกลับให้ LLM (กระชับ เป็นข้อความที่โมเดลใช้ตัดสินใจต่อ) และ <code>details</code> ที่ส่งให้ UI วาด (อาจมีข้อมูลดิบ, สี, โครงสร้างที่มนุษย์อ่านสบาย) การแยกนี้ทำให้ Pi ไม่ต้องเลือกระหว่างการประหยัดโทเคนของโมเดลกับการแสดงผลที่ครบถ้วนต่อผู้ใช้ — ได้ทั้งสองอย่างจากการเรียกเครื่องมือครั้งเดียว</p>
+<p>เมื่อเข้าใจแล้วว่าเครื่องมือทำงานอย่างไรและมีพลังแค่ไหน คำถามถัดมาย่อมเป็นเรื่องความปลอดภัย: อะไรกันแน่ที่ห้าม agent ทำ บทถัดไปตอบด้วยจุดยืน &quot;honest minimalism&quot; ของ Pi ที่จงใจ <strong>ไม่มี sandbox ในตัว</strong></p>
+
+<nav class="chnav"><a class="prev" href="10-compaction.html"><span class="dir">← ก่อนหน้า</span><span class="t">Context management และ compaction</span></a><a class="next" href="12-security.html"><span class="dir">ถัดไป →</span><span class="t">Permission model และ sandbox</span></a></nav>
+</article></main>

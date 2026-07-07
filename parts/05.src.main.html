@@ -1,0 +1,196 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 2 · บทที่ 5</p>
+<h1>การสตรีมและรูปแบบข้อความรวม</h1>
+<p class="lead">ถ้า <a href="04-model-catalog.html">บทที่ 4</a> ตอบว่า pi-ai คุยกับ “ใคร” บทนี้ตอบว่ามันคุย “ด้วยภาษาอะไร” — รูปแบบข้อความมาตรฐานที่ทุก provider ถูกบังคับให้พูดเหมือนกัน และ event stream ชุดเดียวที่ไหลจากโมเดลกลับขึ้นมาทีละชิ้น หัวใจอยู่ที่ประโยคหนึ่ง: ผู้ให้บริการต่างกันสิบเจ้า แต่โค้ดฝั่งบนเห็น event ชนิดเดียวกันเป๊ะ</p>
+
+<h2>Message: รูปแบบข้อความที่เป็นกลาง</h2>
+<p>บทสนทนาทั้งหมดใน Pi ถูกแทนด้วย type เดียวชื่อ <code>Message</code> ซึ่งเป็น union ของสามบทบาท:</p>
+<ul>
+<li><strong><code>UserMessage</code></strong> — สิ่งที่ผู้ใช้ป้อน (ข้อความ หรือข้อความ + รูปภาพ)</li>
+<li><strong><code>AssistantMessage</code></strong> — คำตอบของโมเดล พร้อม metadata (api, provider, model, usage, stopReason)</li>
+<li><strong><code>ToolResultMessage</code></strong> — ผลลัพธ์จากการเรียกเครื่องมือ ป้อนกลับเข้าบทสนทนา</li>
+</ul>
+<p>สิ่งที่ทำให้รูปแบบนี้เป็นกลางพอจะครอบทุก provider ได้คือ <strong>content block</strong> — เนื้อในของข้อความไม่ใช่สตริงเดียว แต่เป็นอาร์เรย์ของบล็อกหลายชนิด:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/types.ts:322" title="เปิดไฟล์นี้ที่บรรทัด 322 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/types.ts</span><span class="snip-lines">:322–350</span>
+    </a>
+    <span class="snip-cap">content block สี่ชนิด: TextContent, ThinkingContent (signature/redaction), ImageContent, ToolCall</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 321;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">TextContent</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text&quot;</span>;</span><span class="cl">	<span class="hljs-attr">text</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	textSignature?: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// e.g., for OpenAI responses, message metadata (legacy id string or TextSignatureV1 JSON)</span></span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ThinkingContent</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking&quot;</span>;</span><span class="cl">	<span class="hljs-attr">thinking</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	thinkingSignature?: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// e.g., for OpenAI responses, the reasoning item ID</span></span><span class="cl">	<span class="hljs-comment">/** When true, the thinking content was redacted by safety filters. The opaque</span></span><span class="cl"><span class="hljs-comment">	 *  encrypted payload is stored in `thinkingSignature` so it can be passed back</span></span><span class="cl"><span class="hljs-comment">	 *  to the API for multi-turn continuity. */</span></span><span class="cl">	redacted?: <span class="hljs-built_in">boolean</span>;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ImageContent</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;image&quot;</span>;</span><span class="cl">	<span class="hljs-attr">data</span>: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// base64 encoded image data</span></span><span class="cl">	<span class="hljs-attr">mimeType</span>: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// e.g., &quot;image/jpeg&quot;, &quot;image/png&quot;</span></span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolCall</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolCall&quot;</span>;</span><span class="cl">	<span class="hljs-attr">id</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">arguments</span>: <span class="hljs-title class_">Record</span>&lt;<span class="hljs-built_in">string</span>, <span class="hljs-built_in">any</span>&gt;;</span><span class="cl">	thoughtSignature?: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// Google-specific: opaque signature for reusing thought context</span></span><span class="cl">}</span></code></pre></div>
+</figure>
+<p><code>TextContent</code> คือข้อความธรรมดา <code>ImageContent</code> เก็บรูปแบบ base64 ส่วน <code>ToolCall</code> คือคำสั่งเรียกเครื่องมือที่โมเดลปล่อยออกมา (id, ชื่อ, อาร์กิวเมนต์) บล็อกที่น่าสนใจที่สุดคือ <code>ThinkingContent</code> — มันไม่ได้เก็บแค่ข้อความ thinking แต่ยังพก <code>thinkingSignature</code> (ลายเซ็นทึบจากผู้ให้บริการ) และธง <code>redacted</code> ไว้ด้วย</p>
+<div class="note"><span class="note-t">ทำไม thinking ต้องมีลายเซ็น</span>เมื่อสนทนาหลายรอบ (multi-turn) ผู้ให้บริการบางเจ้าต้องการให้ส่ง thinking block เดิมกลับไปเพื่อรักษาความต่อเนื่องของการใช้เหตุผล บางครั้ง safety filter เซ็นเซอร์เนื้อหา thinking ออก แต่เก็บ payload ที่เข้ารหัสไว้ใน <code>thinkingSignature</code> — Pi จึงส่งบล็อกที่ redacted กลับไปได้โดยไม่ต้องเห็นเนื้อใน นี่คือรายละเอียดเล็ก ๆ ที่จำเป็นต่อการรองรับโมเดลตระกูล reasoning อย่างถูกต้อง</div>
+
+<h2>Context และ Tool</h2>
+<p>สิ่งที่ส่งเข้าโมเดลในแต่ละครั้งไม่ใช่แค่รายการข้อความ แต่เป็น <code>Context</code> — ก้อนที่รวม system prompt, ประวัติข้อความ และรายการเครื่องมือที่โมเดลเรียกได้:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/types.ts:433" title="เปิดไฟล์นี้ที่บรรทัด 433 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/types.ts</span><span class="snip-lines">:433–443</span>
+    </a>
+    <span class="snip-cap">Tool ใช้ TypeBox schema เป็น parameters; Context = systemPrompt + messages + tools</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 432;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Tool</span>&lt;<span class="hljs-title class_">TParameters</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">TSchema</span> = <span class="hljs-title class_">TSchema</span>&gt; {</span><span class="cl">	<span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">description</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">parameters</span>: <span class="hljs-title class_">TParameters</span>;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Context</span> {</span><span class="cl">	systemPrompt?: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">messages</span>: <span class="hljs-title class_">Message</span>[];</span><span class="cl">	tools?: <span class="hljs-title class_">Tool</span>[];</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p><code>Tool</code> แต่ละตัวมี <code>parameters</code> เป็น <strong>TypeBox schema</strong> (<code>TSchema</code>) ไม่ใช่ JSON Schema ดิบ ๆ เลือกใช้ TypeBox เพราะมันให้ทั้ง schema สำหรับส่งให้โมเดล <em>และ</em> type ฝั่ง TypeScript จากนิยามเดียว — เครื่องมือจึง type-safe ตั้งแต่ตอนเขียนโค้ด เราจะเจาะสถาปัตยกรรมเครื่องมือเต็ม ๆ ใน <a href="11-tools.html">บทที่ 11</a></p>
+<h2>event stream: โปรโตคอลหัวใจ</h2>
+<p>เมื่อเรียกโมเดล pi-ai ไม่ได้คืนข้อความก้อนเดียวตอนจบ แต่คืน <code>AssistantMessageEventStream</code> ที่ปล่อย <code>AssistantMessageEvent</code> ออกมาทีละชิ้นระหว่างที่โมเดลกำลังพิมพ์ union ของ event ทั้งหมดนี้คือ <strong>สัญญาที่ทุก provider ต้องทำตาม</strong> และเป็นโค้ดที่บรีฟงานวิจัยชี้ว่า “อธิบายทั้งโปรโตคอลได้ในที่เดียว”:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/types.ts:453" title="เปิดไฟล์นี้ที่บรรทัด 453 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/types.ts</span><span class="snip-lines">:453–465</span>
+    </a>
+    <span class="snip-cap">AssistantMessageEvent — ทั้งโปรโตคอลการสตรีมในนิยามเดียว: start → block start|delta|end → done|error</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 452;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">type</span> <span class="hljs-title class_">AssistantMessageEvent</span> =</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;start&quot;</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text_start&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text_delta&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">delta</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text_end&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">content</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking_start&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking_delta&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">delta</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking_end&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">content</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolcall_start&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolcall_delta&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">delta</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolcall_end&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">toolCall</span>: <span class="hljs-title class_">ToolCall</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;done&quot;</span>; <span class="hljs-attr">reason</span>: <span class="hljs-title class_">Extract</span>&lt;<span class="hljs-title class_">StopReason</span>, <span class="hljs-string">&quot;stop&quot;</span> | <span class="hljs-string">&quot;length&quot;</span> | <span class="hljs-string">&quot;toolUse&quot;</span>&gt;; <span class="hljs-attr">message</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;error&quot;</span>; <span class="hljs-attr">reason</span>: <span class="hljs-title class_">Extract</span>&lt;<span class="hljs-title class_">StopReason</span>, <span class="hljs-string">&quot;aborted&quot;</span> | <span class="hljs-string">&quot;error&quot;</span>&gt;; <span class="hljs-attr">error</span>: <span class="hljs-title class_">AssistantMessage</span> };</span></code></pre></div>
+</figure>
+<p>โครงของ event ออกแบบเป็นวงจรชีวิตที่คาดเดาได้: เริ่มด้วย <code>start</code> หนึ่งครั้ง ตามด้วยชุด <code>*_start</code> → <code>*_delta</code> (ซ้ำได้หลายครั้ง) → <code>*_end</code> สำหรับแต่ละบล็อก (text, thinking, หรือ toolcall) แล้วจบด้วย <code>done</code> (สำเร็จ) หรือ <code>error</code> (ยกเลิก/ผิดพลาด) พอดี ๆ หนึ่งครั้ง แผนภาพต่อไปนี้กางวงจรทั้งหมดออกให้เห็น:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: StreamEvents Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 576.00 507.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 503)">
+<title>StreamEvents</title>
+<g id="clust1" class="cluster">
+<title>cluster_block</title>
+<path fill="transparent" stroke="#cbd5e1" d="M41,-158C41,-158 349,-158 349,-158 355,-158 361,-164 361,-170 361,-170 361,-407 361,-407 361,-413 355,-419 349,-419 349,-419 41,-419 41,-419 35,-419 29,-413 29,-407 29,-407 29,-170 29,-170 29,-164 35,-158 41,-158"/>
+<text text-anchor="start" x="37.5" y="-407.2" font-family="Times,serif" font-weight="bold" font-size="11.00">ต่อ content block</text>
+<text text-anchor="start" x="165.5" y="-407.2" font-family="Times,serif" font-size="11.00"> — text / thinking / toolcall</text>
+</g>
+<!-- start -->
+<g id="node1" class="node">
+<title>start</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="162" y="-499" width="256" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="166" y="-482.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">start</text>
+<text text-anchor="start" x="166" y="-472" font-family="Noto Sans Thai" font-size="10.00">เปิดครั้งเดียว · พก partial</text>
+</g>
+<!-- bstart -->
+<g id="node2" class="node">
+<title>bstart</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="98.5" y="-387" width="123" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="103" y="-370.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">*_start</text>
+<text text-anchor="start" x="103" y="-360" font-family="Noto Sans Thai" font-size="10.00">เปิดบล็อก</text>
+</g>
+<!-- start&#45;&gt;bstart -->
+<g id="edge4" class="edge">
+<title>start&#45;&gt;bstart</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M250.94,-462.85C238.44,-456.37 225,-448.28 214,-439 198.71,-426.1 184.88,-408.25 175.05,-393.94"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="177.33,-392.32 170.55,-387.23 172.68,-395.44 177.33,-392.32"/>
+<text text-anchor="middle" x="297" y="-430.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">วนต่อทุกบล็อก</text>
+</g>
+<!-- error -->
+<g id="node6" class="node">
+<title>error</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="161.5" y="-36" width="353" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="166" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">error</text>
+<text text-anchor="start" x="166" y="-9" font-family="Noto Sans Thai" font-size="10.00">ยกเลิก/ผิดพลาด · error ก้อนสุดท้าย</text>
+</g>
+<!-- start&#45;&gt;error -->
+<g id="edge8" class="edge">
+<title>start&#45;&gt;error</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M349.8,-462.98C362.17,-457.09 374.12,-449.28 383,-439 403.79,-414.92 402,-401.81 402,-370 402,-370 402,-370 402,-102 402,-78.07 385.1,-56.81 368.67,-41.81"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="370.07,-39.31 362.2,-36.17 366.39,-43.53 370.07,-39.31"/>
+<text text-anchor="middle" x="485" y="-233.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">พังตั้งแต่ต้น</text>
+</g>
+<!-- bdelta -->
+<g id="node3" class="node">
+<title>bdelta</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="41" y="-302" width="200" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="45" y="-285.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">*_delta</text>
+<text text-anchor="start" x="45" y="-275" font-family="Noto Sans Thai" font-size="10.00">เนื้อหาทีละชิ้น</text>
+</g>
+<!-- bstart&#45;&gt;bdelta -->
+<g id="edge1" class="edge">
+<title>bstart&#45;&gt;bdelta</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M156.06,-350.8C153.36,-339.01 149.74,-323.16 146.72,-309.98"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="149.45,-309.35 144.93,-302.18 143.99,-310.6 149.45,-309.35"/>
+</g>
+<!-- bdelta&#45;&gt;bdelta -->
+<g id="edge2" class="edge">
+<title>bdelta&#45;&gt;bdelta</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M241.06,-291.35C258.16,-290.35 270,-287.9 270,-284 270,-280.77 261.88,-278.54 249.38,-277.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="249.26,-274.48 241.06,-276.65 248.82,-280.06 249.26,-274.48"/>
+<text text-anchor="middle" x="315" y="-281.5" font-family="Noto Sans Thai" font-size="10.00" fill="#64748b">ซ้ำได้</text>
+</g>
+<!-- bend -->
+<g id="node4" class="node">
+<title>bend</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="91.5" y="-206" width="111" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="96" y="-189.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">*_end</text>
+<text text-anchor="start" x="96" y="-179" font-family="Noto Sans Thai" font-size="10.00">ปิดบล็อก</text>
+</g>
+<!-- bdelta&#45;&gt;bend -->
+<g id="edge3" class="edge">
+<title>bdelta&#45;&gt;bend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M142.1,-265.76C143.02,-251.32 144.35,-230.5 145.39,-214.19"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="148.19,-214.29 145.91,-206.13 142.6,-213.94 148.19,-214.29"/>
+</g>
+<!-- done -->
+<g id="node5" class="node">
+<title>done</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="0" y="-121" width="294" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-104.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">done</text>
+<text text-anchor="start" x="4" y="-94" font-family="Noto Sans Thai" font-size="10.00">สำเร็จ · message ก้อนสุดท้าย</text>
+</g>
+<!-- bend&#45;&gt;done -->
+<g id="edge5" class="edge">
+<title>bend&#45;&gt;done</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M147,-169.8C147,-158.12 147,-142.46 147,-129.35"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="149.8,-129.18 147,-121.18 144.2,-129.18 149.8,-129.18"/>
+</g>
+<!-- bend&#45;&gt;error -->
+<g id="edge6" class="edge">
+<title>bend&#45;&gt;error</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M202.64,-177.27C237.77,-168.35 281.54,-151.65 309,-121 327.95,-99.84 334.59,-67.14 336.88,-44.49"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="339.68,-44.55 337.56,-36.35 334.1,-44.09 339.68,-44.55"/>
+</g>
+<!-- done&#45;&gt;error -->
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 5.1</b> — วงจรชีวิตของ AssistantMessageEvent — start เปิดครั้งเดียว แต่ละบล็อกวน start→delta→end และปิดท้ายด้วย done หรือ error หนึ่งครั้ง</figcaption></figure>
+<h3>partial: ภาพรวมสะสมในทุก event</h3>
+<p>รายละเอียดที่ฉลาดที่สุดของโปรโตคอลนี้คือ <strong>ทุก event (ยกเว้น done/error) พก <code>partial: AssistantMessage</code> มาด้วย</strong> — ภาพ snapshot ของข้อความ <em>ทั้งก้อน</em> เท่าที่ประกอบได้ถึงตอนนั้น ผู้บริโภคจึงไม่ต้องสะสม delta เอง แค่หยิบ <code>partial</code> ล่าสุดมาวาดหน้าจอก็ได้ภาพที่อัปเดตแล้วเสมอ ส่วน event <code>done</code> กับ <code>error</code> พกข้อความ <em>ก้อนสุดท้าย</em> (<code>message</code>/<code>error</code>) มาให้ตรง ๆ</p>
+<p>การออกแบบนี้ทำให้ทั้งสามโหมดของ Pi (interactive, print, rpc) บริโภค stream เดียวกันได้โดยไม่ต้องรู้จักตรรกะการประกอบข้อความ — โหมด interactive วาด <code>partial</code> ทีละเฟรม, โหมด print รอ <code>done</code> แล้วพิมพ์ทีเดียว, โหมด rpc แปลง event เป็น JSON ส่งออก protocol (รายละเอียดใน <a href="14-cli-modes.html">บทที่ 14</a>)</p>
+<h3>.result() — ย่อ stream เหลือข้อความเดียว</h3>
+<p>สำหรับผู้เรียกที่ไม่สนใจการอัปเดตทีละชิ้น แค่อยากได้คำตอบสุดท้าย stream มีเมท็อด <code>.result()</code> ที่รอจน <code>done</code>/<code>error</code> แล้วคืน <code>AssistantMessage</code> ก้อนเดียว นี่คือสิ่งที่ <code>Models.complete()</code> และ <code>completeSimple()</code> เรียกอยู่เบื้องหลัง — API แบบ “รอผลเดียว” จึงเป็นเพียงเปลือกบาง ๆ ที่ห่อ stream แบบเดียวกันไว้ ไม่ใช่ทางเดินแยก</p>
+<h2>ความผิดพลาดคือ event ไม่ใช่ exception</h2>
+<p>หลักการที่เรากล่าวถึงใน <a href="04-model-catalog.html">บทที่ 4</a> ถูกบังคับใช้จริงที่ตัวห่อชื่อ <code>lazyStream</code> มันคืน stream กลับให้ผู้เรียกทันที แล้วรันงาน setup (เช่น dynamic import, การเปิดการเชื่อมต่อ) แบบ async เบื้องหลัง หาก setup ล้มเหลว มันไม่โยน exception ออกมา แต่แปลงข้อผิดพลาดเป็น event <code>error</code> แล้วปิด stream:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/api/lazy.ts:39" title="เปิดไฟล์นี้ที่บรรทัด 39 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/api/lazy.ts</span><span class="snip-lines">:39–56</span>
+    </a>
+    <span class="snip-cap">lazyStream — คืน stream ทันที; setup ที่ล้มเหลวถูกแปลงเป็น event error ไม่ใช่การ throw</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 38;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">lazyStream</span>(<span class="hljs-params"></span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">model</span>: <span class="hljs-title class_">Model</span>&lt;<span class="hljs-title class_">Api</span>&gt;,</span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">setup</span>: () =&gt; <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">AsyncIterable</span>&lt;<span class="hljs-title class_">AssistantMessageEvent</span>&gt;&gt;,</span></span><span class="cl"><span class="hljs-params"></span>): <span class="hljs-title class_">AssistantMessageEventStream</span> {</span><span class="cl">	<span class="hljs-keyword">const</span> outer = <span class="hljs-keyword">new</span> <span class="hljs-title class_">AssistantMessageEventStream</span>();</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-title function_">setup</span>()</span><span class="cl">		.<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">inner</span>) =&gt;</span> {</span><span class="cl">			<span class="hljs-title function_">forwardStream</span>(outer, inner);</span><span class="cl">		})</span><span class="cl">		.<span class="hljs-title function_">catch</span>(<span class="hljs-function">(<span class="hljs-params">error</span>) =&gt;</span> {</span><span class="cl">			<span class="hljs-keyword">const</span> message = <span class="hljs-title function_">createSetupErrorMessage</span>(model, error);</span><span class="cl">			outer.<span class="hljs-title function_">push</span>({ <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;error&quot;</span>, <span class="hljs-attr">reason</span>: <span class="hljs-string">&quot;error&quot;</span>, <span class="hljs-attr">error</span>: message });</span><span class="cl">			outer.<span class="hljs-title function_">end</span>(message);</span><span class="cl">		});</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">return</span> outer;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>ผลลัพธ์เชิงสถาปัตยกรรมคือ <strong>ผู้เรียกมีทางจัดการผลลัพธ์ทางเดียว</strong> ไม่ว่าจะสำเร็จ ยกเลิก หรือพังตั้งแต่ยังต่อไม่ติด ทุกอย่างมาถึงในรูป event ที่อ่านจาก stream เดียวกัน ไม่มี try/catch ปนกับ event handler ให้พลาด และเพราะ <code>lazyStream</code> คืน object ทันที การเรียกโมเดลจึงไม่เคยบล็อก thread ผู้เรียกแม้แต่ตอนที่ auth หรือ network ยังไม่พร้อม</p>
+<p>รูปแบบข้อความและ event stream ที่เห็นในบทนี้เป็นกลางได้ก็ต่อเมื่อมี “นักแปล” คอยแปลงไปกลับระหว่างมันกับ wire format จริงของแต่ละเจ้า และก่อนจะแปลได้ คำขอต้องผ่านด่านแรกให้ได้ก่อน — การพิสูจน์ตัวตน บทถัดไปเราจะดูว่า pi-ai แก้ปัญหา credential และ OAuth อย่างปลอดภัยและ thread-safe ได้อย่างไร</p>
+
+<nav class="chnav"><a class="prev" href="04-model-catalog.html"><span class="dir">← ก่อนหน้า</span><span class="t">Model catalog กับ provider abstraction</span></a><a class="next" href="06-auth.html"><span class="dir">ถัดไป →</span><span class="t">Auth และ OAuth</span></a></nav>
+</article></main>

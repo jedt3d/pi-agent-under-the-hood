@@ -1,0 +1,236 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 1 · Chapter 1</p>
+<h1>What Pi Is</h1>
+<p class="lead">Before you open the first source file, you need to understand what Pi was built for, and why it looks the way it does. Almost every architectural decision in Pi traces back to a single philosophy: this harness is yours.</p>
+
+<p>Pi is a <strong>Coding Agent Harness</strong> — a framework for running an AI agent that helps you write code from the terminal. It started as a personal project of <strong>Mario Zechner</strong> (better known as badlogic, the creator of libGDX) before being acquired by <strong>Earendil</strong>, a public-benefit company, with Mario staying on to keep developing it. The project states its position right on the front page of its website: <em>“There are many agent harnesses, but this one is yours.”</em> The tagline that follows is just as direct: <em>“Adapt Pi to your workflows, not the other way around.”</em></p>
+<p>Those sentences aren't just marketing copy. They're the iron rule that decides what does and doesn't get built into Pi's core.</p>
+<h2>Origins: Why Build Another Harness</h2>
+<p>In a key design essay (<em>“What I learned building an opinionated and minimal coding agent”</em>), Mario explains that he liked the early versions of Claude Code, but watched it slowly turn into “a spaceship with 80% of its functions I never used.” Worse, the system prompt and tool set kept changing under the hood, and that “broke my workflows and changed the model's behavior.”</p>
+<aside class="mnote"><em>harness</em> here means the “frame” wrapping an LLM together with a set of tools — not the model itself. Think of it as a car's chassis around the engine.</aside>
+<p>What he wanted came down to three things: <strong>full observability</strong> — the ability to inspect every angle of the interaction with the model, a clean, well-documented session format, and <strong>context engineering</strong> that actually works, something other harnesses tend to make “difficult or outright impossible, because they quietly stuff things into context behind your back.” The rule he settled on is simple: <em>if I don't need it, it doesn't get built.</em></p>
+<h2>Philosophy: A Small Core, Built to Extend</h2>
+<p>Pi's core idea boils down to one sentence — <strong>keep the core as small as possible, and let extensions do the rest.</strong> The <code>CONTRIBUTING.md</code> file in the repo says this outright, right from the first few lines:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/CONTRIBUTING.md:7" title="เปิดไฟล์นี้ที่บรรทัด 7 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">CONTRIBUTING.md</span><span class="snip-lines">:7–11</span>
+    </a>
+    <span class="snip-cap">Pi's core is designed to be small and extensible, not feature-complete.</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-markdown" style="counter-reset: ln 6;"><code><span class="cl">First things first: <span class="hljs-strong">**pi&#x27;s core is minimal**</span>.</span><span class="cl">&nbsp;</span><span class="cl">If your feature does not belong in the core, it should be an extension. PRs that bloat the core will likely be rejected.</span><span class="cl">&nbsp;</span><span class="cl">Pi&#x27;s core exists to be minimal and to be extensible so that it can be influenced and manipulated by extensions.  Even hook points for extensions however should be well considered and discussed to avoid adding unmaintainable bloat and complex interactions.</span></code></pre></div>
+</figure>
+<p>The website has a name for this idea: <strong>“primitives, not features.”</strong> Pi gives you <em>raw material</em> — tools, commands, keyboard shortcuts, events, and the full TUI — instead of <em>finished features</em>. Things other harnesses bake in, like sub-agents, plan mode, permission gates, or MCP integration, become just “examples you can build yourself,” and the repo ships more than 50 sample extensions to prove it.</p>
+<h3>The List of “Things We Don't Build”</h3>
+<p>What sets Pi apart most is its list of things it <em>deliberately refuses to build</em> — each one with a stated reason and an alternative:</p>
+<ul>
+<li><strong>No MCP</strong> — write a CLI tool with a README instead, and let the agent read it on demand (progressive disclosure). Mario points out that popular MCP servers burn through tokens at an alarming rate: Playwright MCP, for instance, ships 21 tools that cost around 13,700 tokens (~6.8% of context), while the README for his own browser toolset costs only ~225 tokens.</li>
+<li><strong>No sub-agents</strong> — he considers them “a black box inside a black box.” Spawn another instance of Pi through tmux instead.</li>
+<li><strong>No permission popups</strong> — run inside a container if you need a boundary.</li>
+<li><strong>No plan mode</strong> — write the plan to a file instead.</li>
+<li><strong>No built-in to-do list</strong> — because “it confuses the model.” Use a <code>TODO.md</code> file instead.</li>
+<li><strong>No background bash</strong> — use tmux instead, for full visibility.</li>
+</ul>
+<p>This pattern is exactly what keeps Pi's core startlingly small: the system prompt plus tool definitions add up to “under 1,000 tokens,” and the default tool set is just four tools — read, write, edit, bash. The reasoning: modern models have already been trained hard enough on how coding agents behave that a ten-thousand-token prompt isn't necessary.</p>
+<h2>Security: YOLO by Default</h2>
+<p>Pi is <strong>an agent that runs on your machine with your own permissions.</strong> By default it has full file access and no permission popups. The security documentation states plainly that Pi <strong>has no built-in sandbox, by design</strong>, because “a half-measure sandbox running in the same process risks being mistaken for a real security wall.” Real isolation is left to the OS or a container instead (we'll get into the details in <a href="12-security.html">Chapter 12</a>).</p>
+<div class="note"><span class="note-t">Design Perspective</span>“Project Trust” in Pi isn't a runtime permission mechanism at all — it's just a gate controlling whether project-level settings and extensions get <em>loaded</em>. That's design honesty: it doesn't pretend to offer security it doesn't actually have.</div>
+
+<h2>What Pi Is Made Of</h2>
+<p>Technically, Pi is a <strong>monorepo</strong> split into four main packages. Each layer has a clear job and depends on the one below it, running from you at the terminal all the way down to the model provider.</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: PiArchitecture Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 694.00 564.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 560)">
+<title>PiArchitecture</title>
+<g id="clust1" class="cluster">
+<title>cluster_app</title>
+<rect fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6" x="8" y="-474" width="367" height="290" rx="5" ry="5"/>
+<text text-anchor="start" x="28.5" y="-460.6" font-family="Noto Sans Thai" font-weight="bold" font-size="13.00">pi&#45;coding&#45;agent</text>
+<text text-anchor="start" x="143.5" y="-460.6" font-family="Noto Sans Thai" font-size="13.00"> &#160;(application layer)</text>
+</g>
+<!-- user -->
+<g id="node1" class="node">
+<title>user</title>
+<rect fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.2" x="217.5" y="-556" width="165" height="36" rx="5" ry="5"/>
+<text text-anchor="middle" x="300" y="-534.3" font-family="Noto Sans Thai" font-size="14.00" font-weight="bold">User · Terminal</text>
+</g>
+<!-- modes -->
+<g id="node3" class="node">
+<title>modes</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="241.5" y="-436" width="117" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="246" y="-419.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Modes</text>
+<text text-anchor="start" x="246" y="-409" font-family="Noto Sans Thai" font-size="10.00">interactive · print · rpc</text>
+</g>
+<!-- user&#45;&gt;modes -->
+<g id="edge1" class="edge">
+<title>user&#45;&gt;modes</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M300,-511.65C300,-491.71 300,-464.08 300,-444.19"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="297.2,-511.84 300,-519.84 302.8,-511.84 297.2,-511.84"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="302.8,-444.18 300,-436.18 297.2,-444.18 302.8,-444.18"/>
+<text text-anchor="middle" x="338" y="-485.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">input / render</text>
+</g>
+<!-- cli -->
+<g id="node2" class="node">
+<title>cli</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="80.5" y="-436" width="125" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="85" y="-419.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">CLI / bootstrap</text>
+<text text-anchor="start" x="85" y="-409" font-family="Noto Sans Thai" font-size="10.00">cli.ts → main.ts</text>
+</g>
+<!-- session -->
+<g id="node4" class="node">
+<title>session</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="195" y="-336" width="164" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="199" y="-319.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Session</text>
+<text text-anchor="start" x="199" y="-309" font-family="Noto Sans Thai" font-size="10.00">AgentSession · SessionManager</text>
+</g>
+<!-- cli&#45;&gt;session -->
+<g id="edge4" class="edge">
+<title>cli&#45;&gt;session</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M166.34,-399.93C188.69,-383.59 222.5,-358.86 246.87,-341.03"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="248.67,-343.19 253.48,-336.2 245.37,-338.67 248.67,-343.19"/>
+</g>
+<!-- modes&#45;&gt;session -->
+<g id="edge3" class="edge">
+<title>modes&#45;&gt;session</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M295.99,-399.93C292.39,-384.57 287.04,-361.79 282.94,-344.3"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="285.59,-343.35 281.04,-336.2 280.14,-344.63 285.59,-343.35"/>
+</g>
+<!-- tui -->
+<g id="node7" class="node">
+<title>tui</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="395" y="-336" width="180" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="399" y="-319.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">pi&#45;tui</text>
+<text text-anchor="start" x="399" y="-309" font-family="Noto Sans Thai" font-size="10.00">differential rendering · editor · keys</text>
+</g>
+<!-- modes&#45;&gt;tui -->
+<g id="edge2" class="edge">
+<title>modes&#45;&gt;tui</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M332.22,-399.93C363.7,-383.26 411.66,-357.85 445.43,-339.96"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="447.08,-342.26 452.83,-336.04 444.45,-337.31 447.08,-342.26"/>
+<text text-anchor="middle" x="442.5" y="-365.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">render frames</text>
+</g>
+<!-- tools -->
+<g id="node5" class="node">
+<title>tools</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="24.5" y="-236" width="163" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="29" y="-219.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Tools</text>
+<text text-anchor="start" x="29" y="-209" font-family="Noto Sans Thai" font-size="10.00">read·write·edit·bash·grep·find·ls</text>
+</g>
+<!-- session&#45;&gt;tools -->
+<g id="edge5" class="edge">
+<title>session&#45;&gt;tools</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M247.21,-299.93C218.25,-283.33 174.17,-258.07 142.97,-240.19"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="144.06,-237.59 135.73,-236.04 141.28,-242.45 144.06,-237.59"/>
+<text text-anchor="middle" x="224.5" y="-265.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">dispatch</text>
+</g>
+<!-- exts -->
+<g id="node6" class="node">
+<title>exts</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="223.5" y="-236" width="135" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="228" y="-219.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Extensions</text>
+<text text-anchor="start" x="228" y="-209" font-family="Noto Sans Thai" font-size="10.00">hooks · skills · commands</text>
+</g>
+<!-- session&#45;&gt;exts -->
+<g id="edge6" class="edge">
+<title>session&#45;&gt;exts</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M279.44,-299.93C281.63,-284.57 284.89,-261.79 287.39,-244.3"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="290.18,-244.52 288.54,-236.2 284.64,-243.73 290.18,-244.52"/>
+<text text-anchor="middle" x="300.5" y="-265.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">hooks</text>
+</g>
+<!-- agent -->
+<g id="node8" class="node">
+<title>agent</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="395" y="-236" width="174" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="399" y="-219.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">pi&#45;agent&#45;core</text>
+<text text-anchor="start" x="399" y="-209" font-family="Noto Sans Thai" font-size="10.00">agent loop · harness · compaction</text>
+</g>
+<!-- session&#45;&gt;agent -->
+<g id="edge7" class="edge">
+<title>session&#45;&gt;agent</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M312.71,-299.93C347.88,-283.12 401.62,-257.42 439.09,-239.51"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="440.35,-242.02 446.36,-236.04 437.93,-236.96 440.35,-242.02"/>
+<text text-anchor="middle" x="416.5" y="-265.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">run turns</text>
+</g>
+<!-- ai -->
+<g id="node9" class="node">
+<title>ai</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="490" y="-136" width="144" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="494" y="-119.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">pi&#45;ai</text>
+<text text-anchor="start" x="494" y="-109" font-family="Noto Sans Thai" font-size="10.00">providers · streaming · auth</text>
+</g>
+<!-- session&#45;&gt;ai -->
+<g id="edge9" class="edge">
+<title>session&#45;&gt;ai</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M357.89,-299.93C443.88,-281.14 569.85,-251.56 587,-236 612.6,-212.76 625.26,-193.5 611,-162 607.53,-154.34 601.96,-147.51 595.78,-141.67"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="597.34,-139.31 589.47,-136.16 593.66,-143.53 597.34,-139.31"/>
+<text text-anchor="middle" x="651" y="-215.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">model / auth</text>
+</g>
+<!-- agent&#45;&gt;ai -->
+<g id="edge8" class="edge">
+<title>agent&#45;&gt;ai</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M495.93,-199.93C508.93,-184.01 528.43,-160.12 542.88,-142.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="545.07,-144.17 547.96,-136.2 540.73,-140.63 545.07,-144.17"/>
+<text text-anchor="middle" x="564" y="-165.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">streamSimple</text>
+</g>
+<!-- providers -->
+<g id="node10" class="node">
+<title>providers</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="457" y="-36" width="210" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="461" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">LLM Providers</text>
+<text text-anchor="start" x="461" y="-9" font-family="Noto Sans Thai" font-size="10.00">Anthropic · OpenAI · Google · Bedrock · …</text>
+</g>
+<!-- ai&#45;&gt;providers -->
+<g id="edge10" class="edge">
+<title>ai&#45;&gt;providers</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M562,-91.85C562,-77.26 562,-58.94 562,-44.33"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="559.2,-91.93 562,-99.93 564.8,-91.93 559.2,-91.93"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="564.8,-44.2 562,-36.2 559.2,-44.2 564.8,-44.2"/>
+<text text-anchor="middle" x="595.5" y="-65.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">HTTPS · SSE</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 1.1</b> — Pi's architecture at a glance: from you at the terminal, through pi-coding-agent, down into the core layers, and out to the LLM provider.</figcaption></figure>
+<p>In short, the four packages are:</p>
+<ul>
+<li><strong>pi-ai</strong> — a unified API for multiple model providers (Anthropic, OpenAI, Google, …) behind a single message format and event stream</li>
+<li><strong>pi-agent-core</strong> — the agent's runtime: the tool-calling loop and state management, not tied to any particular model or tool</li>
+<li><strong>pi-tui</strong> — a terminal UI library built on differential rendering</li>
+<li><strong>pi-coding-agent</strong> — the CLI that wires the three packages above together, adding the real tools, sessions, and the extension system</li>
+</ul>
+<p>Pi requires a fairly recent Node version, stated plainly in the root <code>package.json</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/package.json:53" title="เปิดไฟล์นี้ที่บรรทัด 53 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">package.json</span><span class="snip-lines">:53–55</span>
+    </a>
+    <span class="snip-cap">Pi requires Node 22.19.0 or later.</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-json" style="counter-reset: ln 52;"><code><span class="cl"><span class="hljs-attr">&quot;engines&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span></span><span class="cl">	<span class="hljs-attr">&quot;node&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;&gt;=22.19.0&quot;</span></span><span class="cl"><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span></span></code></pre></div>
+</figure>
+<h2>Where This Book Is Going</h2>
+<p>This book's goal is to walk you through Pi's architecture from every angle — not just the surface of the code, but the <em>reasoning behind</em> its design. We'll move from the big picture (Part 1) down into the core layers, pi-ai and pi-agent-core (Parts 2–3), then on to tools, security, and the user interface, closing with what's really Pi's heart: the extension system, along with lessons for anyone who wants to build their own agent.</p>
+<p>Every code excerpt in this book is pulled straight from the real source at tag <strong>v0.80.3</strong>, with real line numbers, and clicking the header of any snippet jumps you straight into that exact line in VS Code — starting with the next chapter, where we lay out the full architecture map of the system.</p>
+
+<nav class="chnav"><a class="prev disabled"></a><a class="next" href="02-architecture-map.html"><span class="dir">Next →</span><span class="t">The Architecture Map</span></a></nav>
+</article></main>

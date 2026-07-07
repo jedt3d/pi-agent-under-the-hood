@@ -1,0 +1,240 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 3 · บทที่ 8</p>
+<h1>Agent loop และ harness</h1>
+<p class="lead">ภาค 2 จบลงที่คำถามว่า <em>ใครขับลูป</em> ที่เรียกโมเดล อ่าน tool call รันเครื่องมือ แล้ววนกลับ คำตอบคือ <code>pi-agent-core</code> — เครื่องยนต์เอเจนต์ที่ไม่ผูกกับผลิตภัณฑ์ใด ๆ บทนี้เปิดภาค 3 ด้วยหัวใจของแพ็กเกจนั้น: วงจร turn ของ <code>runLoop</code>, API สองชั้นระหว่าง <code>Agent</code> กับ <code>AgentHarness</code>, และเส้นแบ่งที่ชัดเจนตรงจุดเรียกโมเดล หลักการเดิมจากภาค 2 — <strong>ความผิดพลาดคือ event ไม่ใช่ exception</strong> — กลับมาอีกครั้งที่ชั้นนี้</p>
+
+<h2>เครื่องยนต์ กับ ผลิตภัณฑ์</h2>
+<p><code>pi-agent-core</code> (แพ็กเกจ <code>packages/agent</code>) คือ <strong>runtime ของเอเจนต์ที่เป็นกลางต่อโมเดล</strong> มันเป็นเจ้าของลูป turn-by-turn สตรีมผลลัพธ์ ดิสแพตช์เครื่องมือ และจัดคิว steering/follow-up นอกจากนี้ยังมี harness plumbing ครบชุด: session storage, compaction, การสรุปสาขา, และ abstraction สำหรับสั่งงานไฟล์/เชลล์ แต่สิ่งที่มัน <strong>ไม่มี</strong> คือพฤติกรรมเฉพาะผลิตภัณฑ์ — ไม่มีเครื่องมือจริง ไม่มี CLI ไม่มี TUI และไม่มีนโยบายบีบอัด context อัตโนมัติ ทั้งหมดนั้นอยู่ใน <code>packages/coding-agent</code> พูดสั้น ๆ คือ <strong>agent-core = เครื่องยนต์ที่เอาไปใช้ซ้ำได้ ส่วน coding-agent = ผลิตภัณฑ์ที่หยิบเครื่องยนต์นั้นมาประกอบ</strong></p>
+<h2>API สองชั้น: Agent กับ AgentHarness</h2>
+<p>แพ็กเกจเปิดผิวสัมผัสไว้สองระดับ ระดับล่างคือคลาส <code>Agent</code> (<code>agent.ts</code>) — ตัวห่อบาง ๆ รอบลูป เก็บ transcript และ state ในหน่วยความจำ สมัคร event ยกเลิกงาน และมีคิว steering/follow-up แต่ <strong>ไม่มี persistence</strong> ระดับบนคือ <code>AgentHarness</code> (<code>harness/agent-harness.ts</code>) — ตัวประสานงานที่ผูก session + storage + compaction + tools + hooks เข้าด้วยกัน</p>
+<p>ในทางปฏิบัติ <strong><code>AgentHarness</code> คือผิวสัมผัสจริงสำหรับผู้ที่จะฝัง Pi ไปใช้</strong> ไม่ใช่ <code>Agent</code> เปล่า ๆ เพราะงานที่ทำให้เอเจนต์ใช้งานได้จริง — จำบทสนทนาข้ามรอบ บีบอัดเมื่อ context เต็ม แตกสาขา — ล้วนอยู่ที่ harness ทั้งสิ้น เราจะอ้างถึง harness เป็นหลักตลอดภาคนี้</p>
+<div class="note"><span class="note-t">ปรัชญาการต่อขยาย</span>Pi เลือก <strong>hook มากกว่า inheritance</strong> การปรับแต่งทั้งหมดทำผ่าน callback ใน <code>AgentLoopConfig</code> และเมท็อด <code>harness.on(type, handler)</code> ที่คืน "result patch" กลับมา ไม่ใช่การสืบทอดคลาสแล้ว override เมท็อด แนวคิดนี้ทำให้เครื่องยนต์เดียวรองรับผลิตภัณฑ์ที่พฤติกรรมต่างกันได้โดยไม่ต้องแตะซอร์สของ agent-core</div>
+
+<h2>วงจร turn ของ runLoop</h2>
+<p>หัวใจของทั้งแพ็กเกจคือ <code>runLoop</code> ใน <code>agent-loop.ts</code> โครงสร้างเป็นสองชั้น: ลูปนอกคอยระบายคิว follow-up ส่วนลูปในทำงานตราบใดที่ยังมี tool call ค้างหรือมี steering รออยู่ แต่ละรอบของลูปในคือหนึ่ง <strong>turn</strong> และมีลำดับที่คาดเดาได้เสมอ:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/agent/src/agent-loop.ts:192" title="เปิดไฟล์นี้ที่บรรทัด 192 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/agent/src/agent-loop.ts</span><span class="snip-lines">:192–216</span>
+    </a>
+    <span class="snip-cap">หนึ่ง turn: stream คำตอบ → หยุดถ้า error/aborted → กรอง toolCall → executeToolCalls แล้วป้อนผลกลับเข้า context</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 191;"><code><span class="cl"><span class="hljs-comment">// Stream assistant response</span></span><span class="cl"><span class="hljs-keyword">const</span> message = <span class="hljs-keyword">await</span> <span class="hljs-title function_">streamAssistantResponse</span>(currentContext, config, signal, emit, streamFn);</span><span class="cl">newMessages.<span class="hljs-title function_">push</span>(message);</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">if</span> (message.<span class="hljs-property">stopReason</span> === <span class="hljs-string">&quot;error&quot;</span> || message.<span class="hljs-property">stopReason</span> === <span class="hljs-string">&quot;aborted&quot;</span>) {</span><span class="cl">	<span class="hljs-keyword">await</span> <span class="hljs-title function_">emit</span>({ <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;turn_end&quot;</span>, message, <span class="hljs-attr">toolResults</span>: [] });</span><span class="cl">	<span class="hljs-keyword">await</span> <span class="hljs-title function_">emit</span>({ <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;agent_end&quot;</span>, <span class="hljs-attr">messages</span>: newMessages });</span><span class="cl">	<span class="hljs-keyword">return</span>;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">// Check for tool calls</span></span><span class="cl"><span class="hljs-keyword">const</span> toolCalls = message.<span class="hljs-property">content</span>.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">c</span>) =&gt;</span> c.<span class="hljs-property">type</span> === <span class="hljs-string">&quot;toolCall&quot;</span>);</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">const</span> <span class="hljs-attr">toolResults</span>: <span class="hljs-title class_">ToolResultMessage</span>[] = [];</span><span class="cl">hasMoreToolCalls = <span class="hljs-literal">false</span>;</span><span class="cl"><span class="hljs-keyword">if</span> (toolCalls.<span class="hljs-property">length</span> &gt; <span class="hljs-number">0</span>) {</span><span class="cl">	<span class="hljs-keyword">const</span> executedToolBatch = <span class="hljs-keyword">await</span> <span class="hljs-title function_">executeToolCalls</span>(currentContext, message, config, signal, emit);</span><span class="cl">	toolResults.<span class="hljs-title function_">push</span>(...executedToolBatch.<span class="hljs-property">messages</span>);</span><span class="cl">	hasMoreToolCalls = !executedToolBatch.<span class="hljs-property">terminate</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> result <span class="hljs-keyword">of</span> toolResults) {</span><span class="cl">		currentContext.<span class="hljs-property">messages</span>.<span class="hljs-title function_">push</span>(result);</span><span class="cl">		newMessages.<span class="hljs-title function_">push</span>(result);</span><span class="cl">	}</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>อ่านจากบนลงล่าง: เรียก <code>streamAssistantResponse</code> เพื่อได้คำตอบของโมเดลหนึ่งก้อน หากคำตอบนั้นมี <code>stopReason</code> เป็น <code>error</code> หรือ <code>aborted</code> ลูปจะจบทันทีแบบสุภาพ (ไม่ throw) จากนั้นกรองเฉพาะบล็อก <code>toolCall</code> ออกมา ถ้ามี ก็ส่งเข้า <code>executeToolCalls</code> แล้วผลลัพธ์ทุกตัวถูก push กลับเข้า <code>context.messages</code> เพื่อให้ turn ถัดไปเห็น หลัง turn จบยังมี <code>prepareNextTurn</code> (อาจสลับ context, model หรือระดับ thinking) และ <code>shouldStopAfterTurn</code> (graceful-stop hook ที่ coding-agent ใช้จังหวะบีบอัด context) แผนภาพต่อไปนี้กางวงจรทั้งหมดออกมา:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: AgentLoopCycle Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 694.00 717.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 713)">
+<title>AgentLoopCycle</title>
+<!-- steer -->
+<g id="node1" class="node">
+<title>steer</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="276" y="-709" width="330" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="280" y="-692.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">inject steering</text>
+<text text-anchor="start" x="280" y="-682" font-family="Noto Sans Thai" font-size="10.00">แทรก pending message ก่อนเรียกโมเดล</text>
+</g>
+<!-- stream -->
+<g id="node2" class="node">
+<title>stream</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="259.5" y="-632" width="213" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="264" y="-617.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">streamAssistantResponse</text>
+<text text-anchor="start" x="264" y="-607" font-family="Noto Sans Thai" font-size="10.00">transformContext → convertToLlm →</text>
+<text text-anchor="start" x="264" y="-597" font-family="Noto Sans Thai" font-size="10.00">resolve apiKey → streamFn → emit</text>
+</g>
+<!-- steer&#45;&gt;stream -->
+<g id="edge1" class="edge">
+<title>steer&#45;&gt;stream</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M424.36,-672.69C414.51,-662.45 401.84,-649.28 390.83,-637.82"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="392.81,-635.84 385.25,-632.02 388.77,-639.72 392.81,-635.84"/>
+</g>
+<!-- stopped -->
+<g id="node3" class="node">
+<title>stopped</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="366,-549 346,-529 366,-509 386,-529 366,-549"/>
+<text text-anchor="start" x="245" y="-562.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">stopReason?</text>
+<text text-anchor="start" x="260.5" y="-552" font-family="Noto Sans Thai" font-size="10.00">error / aborted</text>
+</g>
+<!-- stream&#45;&gt;stopped -->
+<g id="edge2" class="edge">
+<title>stream&#45;&gt;stopped</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M366,-589.81C366,-579.95 366,-567.94 366,-557.28"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="368.8,-557.08 366,-549.08 363.2,-557.08 368.8,-557.08"/>
+</g>
+<!-- fail -->
+<g id="node4" class="node">
+<title>fail</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="150.5" y="-455" width="183" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="155" y="-438.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">agent_end</text>
+<text text-anchor="start" x="155" y="-428" font-family="Noto Sans Thai" font-size="10.00">จบทันที — ไม่ throw</text>
+</g>
+<!-- stopped&#45;&gt;fail -->
+<g id="edge3" class="edge">
+<title>stopped&#45;&gt;fail</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M354.56,-519.69C335.99,-506.22 298.69,-479.15 272.12,-459.86"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="273.73,-457.57 265.62,-455.14 270.45,-462.11 273.73,-457.57"/>
+<text text-anchor="middle" x="331.5" y="-480.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ใช่</text>
+</g>
+<!-- hastools -->
+<g id="node5" class="node">
+<title>hastools</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="383,-457 363,-437 383,-417 403,-437 383,-457"/>
+<text text-anchor="start" x="261" y="-461.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">มี toolCall?</text>
+</g>
+<!-- stopped&#45;&gt;hastools -->
+<g id="edge4" class="edge">
+<title>stopped&#45;&gt;hastools</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M369.04,-511.91C371.63,-498.17 375.41,-478.2 378.38,-462.48"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="381.2,-462.64 379.93,-454.25 375.69,-461.6 381.2,-462.64"/>
+<text text-anchor="middle" x="395.5" y="-480.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่</text>
+</g>
+<!-- dispatch -->
+<g id="node6" class="node">
+<title>dispatch</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="0" y="-365" width="330" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-350.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">executeToolCalls</text>
+<text text-anchor="start" x="4" y="-340" font-family="Noto Sans Thai" font-size="10.00">parallel by default ·</text>
+<text text-anchor="start" x="4" y="-330" font-family="Noto Sans Thai" font-size="10.00">sequential ถ้ามีเครื่องมือกำกับ</text>
+</g>
+<!-- hastools&#45;&gt;dispatch -->
+<g id="edge5" class="edge">
+<title>hastools&#45;&gt;dispatch</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M370.88,-428.94C364.23,-425.19 355.77,-420.62 348,-417 309.16,-398.9 264.42,-381.24 228.9,-367.94"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="229.48,-365.17 221,-365 227.52,-370.42 229.48,-365.17"/>
+<text text-anchor="middle" x="312" y="-388.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">มี</text>
+</g>
+<!-- turnend -->
+<g id="node7" class="node">
+<title>turnend</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="241" y="-282" width="232" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="245" y="-265.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">turn_end</text>
+<text text-anchor="start" x="245" y="-255" font-family="Noto Sans Thai" font-size="10.00">แจ้งจบ turn พร้อม toolResults</text>
+</g>
+<!-- hastools&#45;&gt;turnend -->
+<g id="edge6" class="edge">
+<title>hastools&#45;&gt;turnend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M380.46,-419.29C375.87,-389.11 366.17,-325.33 360.79,-289.96"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="363.56,-289.52 359.59,-282.03 358.02,-290.36 363.56,-289.52"/>
+<text text-anchor="middle" x="405" y="-341.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่มี</text>
+</g>
+<!-- dispatch&#45;&gt;turnend -->
+<g id="edge7" class="edge">
+<title>dispatch&#45;&gt;turnend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M214.44,-322.91C243,-311.31 278.81,-296.76 307.4,-285.15"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="308.52,-287.72 314.88,-282.11 306.41,-282.53 308.52,-287.72"/>
+</g>
+<!-- prepare -->
+<g id="node8" class="node">
+<title>prepare</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="246" y="-205" width="226" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="250" y="-188.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">prepareNextTurn</text>
+<text text-anchor="start" x="250" y="-178" font-family="Noto Sans Thai" font-size="10.00">อาจสลับ context / model / thinking</text>
+</g>
+<!-- turnend&#45;&gt;prepare -->
+<g id="edge8" class="edge">
+<title>turnend&#45;&gt;prepare</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M357.45,-245.98C357.71,-236.36 358.04,-224.16 358.32,-213.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="361.13,-213.28 358.54,-205.21 355.53,-213.13 361.13,-213.28"/>
+</g>
+<!-- stopturn -->
+<g id="node9" class="node">
+<title>stopturn</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="438,-128 418,-108 438,-88 458,-108 438,-128"/>
+<text text-anchor="start" x="247" y="-141.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">shouldStopAfterTurn?</text>
+<text text-anchor="start" x="286.5" y="-131" font-family="Noto Sans Thai" font-size="10.00">graceful&#45;stop hook</text>
+</g>
+<!-- prepare&#45;&gt;stopturn -->
+<g id="edge9" class="edge">
+<title>prepare&#45;&gt;stopturn</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M376.53,-168.91C390.13,-155.66 408.81,-137.45 422,-124.59"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="424.22,-126.35 427.99,-118.76 420.31,-122.34 424.22,-126.35"/>
+</g>
+<!-- stopturn&#45;&gt;steer -->
+<g id="edge11" class="edge">
+<title>stopturn&#45;&gt;steer</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M451.4,-114.62C473.94,-125.08 517,-149.8 517,-186 517,-612 517,-612 517,-612 517,-635.57 498.97,-654.69 480.47,-668.09"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="478.68,-665.93 473.67,-672.77 481.85,-670.55 478.68,-665.93"/>
+<text text-anchor="middle" x="601.5" y="-388.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่ · วน turn ถัดไป</text>
+</g>
+<!-- done -->
+<g id="node10" class="node">
+<title>done</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="315" y="-36" width="246" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="319" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">agent_end</text>
+<text text-anchor="start" x="319" y="-9" font-family="Noto Sans Thai" font-size="10.00">ไม่มี tool call เหลือ → หยุด</text>
+</g>
+<!-- stopturn&#45;&gt;done -->
+<g id="edge10" class="edge">
+<title>stopturn&#45;&gt;done</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M438,-87.91C438,-75.18 438,-58.31 438,-44.45"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="440.8,-44.27 438,-36.27 435.2,-44.27 440.8,-44.27"/>
+<text text-anchor="middle" x="457.5" y="-59.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ใช่</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 8.1</b> — วงจร turn หนึ่งรอบ — inject steering → stream คำตอบ → ดิสแพตช์ tool → prepareNextTurn → เช็ก stop แล้ววนกลับหรือจบ</figcaption></figure>
+<p>จุดที่หลายคนคาดว่าจะเจอแต่ไม่มีคือ <strong>ปุ่ม max-steps</strong> ลูปไม่นับจำนวนรอบและไม่มีเพดานตายตัว มันวนไปเรื่อย ๆ ตราบใดที่โมเดลยังปล่อย tool call ออกมา และจะหยุดก็ต่อเมื่อโมเดลตอบมาโดยไม่มี tool call เหลือ (หรือ hook สั่งหยุด) การควบคุมว่า &quot;พอได้แล้ว&quot; จึงเป็นหน้าที่ของ hook ภายนอก ไม่ใช่ค่าคงที่ในลูป</p>
+<h2>เส้นแบ่งตรงจุดเรียกโมเดล</h2>
+<p><code>streamAssistantResponse</code> คือจุดเดียวที่ agent-core สัมผัสโลกของโมเดลจริง และมันจงใจแยกขั้นตอนไว้ชัดเจน:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/agent/src/agent-loop.ts:282" title="เปิดไฟล์นี้ที่บรรทัด 282 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/agent/src/agent-loop.ts</span><span class="snip-lines">:282–306</span>
+    </a>
+    <span class="snip-cap">ลำดับก่อนเรียกโมเดล: transformContext → convertToLlm → resolve apiKey (สำคัญเมื่อ token หมดอายุ) → streamFn</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 281;"><code><span class="cl"><span class="hljs-comment">// Apply context transform if configured (AgentMessage[] → AgentMessage[])</span></span><span class="cl"><span class="hljs-keyword">let</span> messages = context.<span class="hljs-property">messages</span>;</span><span class="cl"><span class="hljs-keyword">if</span> (config.<span class="hljs-property">transformContext</span>) {</span><span class="cl">	messages = <span class="hljs-keyword">await</span> config.<span class="hljs-title function_">transformContext</span>(messages, signal);</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">// Convert to LLM-compatible messages (AgentMessage[] → Message[])</span></span><span class="cl"><span class="hljs-keyword">const</span> llmMessages = <span class="hljs-keyword">await</span> config.<span class="hljs-title function_">convertToLlm</span>(messages);</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">// Build LLM context</span></span><span class="cl"><span class="hljs-keyword">const</span> <span class="hljs-attr">llmContext</span>: <span class="hljs-title class_">Context</span> = {</span><span class="cl">	<span class="hljs-attr">systemPrompt</span>: context.<span class="hljs-property">systemPrompt</span>,</span><span class="cl">	<span class="hljs-attr">messages</span>: llmMessages,</span><span class="cl">	<span class="hljs-attr">tools</span>: context.<span class="hljs-property">tools</span>,</span><span class="cl">};</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">const</span> streamFunction = streamFn || streamSimple;</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">// Resolve API key (important for expiring tokens)</span></span><span class="cl"><span class="hljs-keyword">const</span> resolvedApiKey =</span><span class="cl">	(config.<span class="hljs-property">getApiKey</span> ? <span class="hljs-keyword">await</span> config.<span class="hljs-title function_">getApiKey</span>(config.<span class="hljs-property">model</span>.<span class="hljs-property">provider</span>) : <span class="hljs-literal">undefined</span>) || config.<span class="hljs-property">apiKey</span>;</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">const</span> response = <span class="hljs-keyword">await</span> <span class="hljs-title function_">streamFunction</span>(config.<span class="hljs-property">model</span>, llmContext, {</span><span class="cl">	...config,</span><span class="cl">	<span class="hljs-attr">apiKey</span>: resolvedApiKey,</span></code></pre></div>
+</figure>
+<p>ลำดับคือ: (1) <code>transformContext</code> แปลง <code>AgentMessage[]</code> เป็น <code>AgentMessage[]</code> (เผื่อผู้ฝังอยากตัด/แทรกอะไร) → (2) <code>convertToLlm</code> ลด <code>AgentMessage[]</code> ให้เหลือ <code>Message[]</code> ที่โมเดลเข้าใจ → (3) resolve <code>apiKey</code> ใหม่ทุกครั้ง (สำคัญมากสำหรับ token ที่หมดอายุ) → (4) เรียก <code>streamFn</code> แล้ววนอ่าน event ที่กลับมา ปล่อย <code>message_start</code> / <code>message_update</code> / <code>message_end</code> ต่อขึ้นไป ทุก event ที่ไม่ใช่ done/error พก <code>partial</code> ซึ่งเป็น snapshot ของข้อความทั้งก้อน — รูปแบบ event stream ที่เราเจาะไว้ใน <a href="05-streaming.html">บทที่ 5</a> ถูกบริโภคตรงนี้เอง</p>
+<h2>การดิสแพตช์เครื่องมือ: parallel by default</h2>
+<p>เมื่อโมเดลปล่อย tool call หลายตัวมาในคราวเดียว agent-core รันมัน <strong>ขนานกันเป็นค่าเริ่มต้น</strong> แต่เปิดช่องให้เครื่องมือแต่ละตัวบังคับให้ทั้งชุดรันเรียงลำดับได้:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/agent/src/agent-loop.ts:373" title="เปิดไฟล์นี้ที่บรรทัด 373 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/agent/src/agent-loop.ts</span><span class="snip-lines">:373–388</span>
+    </a>
+    <span class="snip-cap">executeToolCalls — เลือก sequential ถ้า config สั่ง หรือถ้ามีเครื่องมือแม้แค่ตัวเดียวกำหนด executionMode "sequential"</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 372;"><code><span class="cl"><span class="hljs-keyword">async</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">executeToolCalls</span>(<span class="hljs-params"></span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">currentContext</span>: <span class="hljs-title class_">AgentContext</span>,</span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">assistantMessage</span>: <span class="hljs-title class_">AssistantMessage</span>,</span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">config</span>: <span class="hljs-title class_">AgentLoopConfig</span>,</span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">signal</span>: <span class="hljs-title class_">AbortSignal</span> | <span class="hljs-literal">undefined</span>,</span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">emit</span>: <span class="hljs-title class_">AgentEventSink</span>,</span></span><span class="cl"><span class="hljs-params"></span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">ExecutedToolCallBatch</span>&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> toolCalls = assistantMessage.<span class="hljs-property">content</span>.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">c</span>) =&gt;</span> c.<span class="hljs-property">type</span> === <span class="hljs-string">&quot;toolCall&quot;</span>);</span><span class="cl">	<span class="hljs-keyword">const</span> hasSequentialToolCall = toolCalls.<span class="hljs-title function_">some</span>(</span><span class="cl">		<span class="hljs-function">(<span class="hljs-params">tc</span>) =&gt;</span> currentContext.<span class="hljs-property">tools</span>?.<span class="hljs-title function_">find</span>(<span class="hljs-function">(<span class="hljs-params">t</span>) =&gt;</span> t.<span class="hljs-property">name</span> === tc.<span class="hljs-property">name</span>)?.<span class="hljs-property">executionMode</span> === <span class="hljs-string">&quot;sequential&quot;</span>,</span><span class="cl">	);</span><span class="cl">	<span class="hljs-keyword">if</span> (config.<span class="hljs-property">toolExecution</span> === <span class="hljs-string">&quot;sequential&quot;</span> || hasSequentialToolCall) {</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-title function_">executeToolCallsSequential</span>(currentContext, assistantMessage, toolCalls, config, signal, emit);</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">return</span> <span class="hljs-title function_">executeToolCallsParallel</span>(currentContext, assistantMessage, toolCalls, config, signal, emit);</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>ตรรกะคือ: ถ้า <code>config.toolExecution</code> เป็น <code>&quot;sequential&quot;</code> <strong>หรือ</strong> มีเครื่องมือแม้เพียงตัวเดียวในชุดที่กำหนด <code>executionMode: &quot;sequential&quot;</code> ทั้งแบตช์จะถูกรันทีละตัว มิฉะนั้นรันขนานทั้งหมด รายละเอียดที่ละเอียดอ่อนคือ ในโหมดขนาน event <code>tool_execution_end</code> จะยิงตามลำดับที่เสร็จจริง แต่ผลลัพธ์ที่ป้อนกลับเข้าบทสนทนาจะถูกจัดเรียงกลับให้ตรงลำดับต้นทางเสมอ เพื่อให้ transcript คงลำดับที่โมเดลเรียก แต่ละ tool call เดินผ่านสามเฟส — prepare → execute → finalize — พร้อม hook <code>beforeToolCall</code> / <code>afterToolCall</code> และการตรวจ schema และแบตช์จะจบก็ต่อเมื่อ <em>ทุก</em> ผลลัพธ์ตั้งธง <code>terminate</code></p>
+<h2>เครื่องมือคืออะไรในสายตา runtime</h2>
+<p>นิยามของเครื่องมือในเครื่องยนต์นี้คือ interface <code>AgentTool</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/agent/src/types.ts:370" title="เปิดไฟล์นี้ที่บรรทัด 370 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/agent/src/types.ts</span><span class="snip-lines">:370–394</span>
+    </a>
+    <span class="snip-cap">AgentTool — label, prepareArguments (compat shim), execute (throw เมื่อพลาด), executionMode รายตัว</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 369;"><code><span class="cl"><span class="hljs-comment">/** Tool definition used by the agent runtime. */</span></span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">AgentTool</span>&lt;<span class="hljs-title class_">TParameters</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">TSchema</span> = <span class="hljs-title class_">TSchema</span>, <span class="hljs-title class_">TDetails</span> = <span class="hljs-built_in">any</span>&gt; <span class="hljs-keyword">extends</span> <span class="hljs-title class_">Tool</span>&lt;<span class="hljs-title class_">TParameters</span>&gt; {</span><span class="cl">	<span class="hljs-comment">/** Human-readable label for UI display. */</span></span><span class="cl">	<span class="hljs-attr">label</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * Optional compatibility shim for raw tool-call arguments before schema validation.</span></span><span class="cl"><span class="hljs-comment">	 * Must return an object that matches `TParameters`.</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	prepareArguments?: <span class="hljs-function">(<span class="hljs-params"><span class="hljs-attr">args</span>: <span class="hljs-built_in">unknown</span></span>) =&gt;</span> <span class="hljs-title class_">Static</span>&lt;<span class="hljs-title class_">TParameters</span>&gt;;</span><span class="cl">	<span class="hljs-comment">/** Execute the tool call. Throw on failure instead of encoding errors in `content`. */</span></span><span class="cl">	<span class="hljs-attr">execute</span>: <span class="hljs-function">(<span class="hljs-params"></span></span></span><span class="cl"><span class="hljs-function"><span class="hljs-params">		<span class="hljs-attr">toolCallId</span>: <span class="hljs-built_in">string</span>,</span></span></span><span class="cl"><span class="hljs-function"><span class="hljs-params">		<span class="hljs-attr">params</span>: <span class="hljs-title class_">Static</span>&lt;<span class="hljs-title class_">TParameters</span>&gt;,</span></span></span><span class="cl"><span class="hljs-function"><span class="hljs-params">		signal?: <span class="hljs-title class_">AbortSignal</span>,</span></span></span><span class="cl"><span class="hljs-function"><span class="hljs-params">		onUpdate?: <span class="hljs-title class_">AgentToolUpdateCallback</span>&lt;<span class="hljs-title class_">TDetails</span>&gt;,</span></span></span><span class="cl"><span class="hljs-function"><span class="hljs-params">	</span>) =&gt;</span> <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">AgentToolResult</span>&lt;<span class="hljs-title class_">TDetails</span>&gt;&gt;;</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * Per-tool execution mode override.</span></span><span class="cl"><span class="hljs-comment">	 * - &quot;sequential&quot;: this tool must execute one at a time with other tool calls.</span></span><span class="cl"><span class="hljs-comment">	 * - &quot;parallel&quot;: this tool can execute concurrently with other tool calls.</span></span><span class="cl"><span class="hljs-comment">	 *</span></span><span class="cl"><span class="hljs-comment">	 * If omitted, the default execution mode applies.</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	executionMode?: <span class="hljs-title class_">ToolExecutionMode</span>;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>จุดที่ควรสังเกตคือคอมเมนต์บน <code>execute</code>: &quot;Throw on failure instead of encoding errors in <code>content</code>&quot; เครื่องมือ <strong>ควร throw</strong> เมื่อล้มเหลว ซึ่งดูขัดกับหลัก &quot;error เป็น event&quot; — แต่นี่คือเส้นแบ่งที่ชัดเจนของ Pi ภายในขอบเขตหนึ่ง ๆ (เช่นตัวเครื่องมือ) การ throw เป็นเรื่องปกติ ส่วนที่ห้าม throw คือ <strong>ขอบเขตข้ามชั้น</strong>: <code>StreamFn</code> เข้ารหัสความล้มเหลวเป็นข้อความ assistant ที่ <code>stopReason</code> เป็น <code>&quot;error&quot;</code> หรือ <code>&quot;aborted&quot;</code>, ส่วน <code>FileSystem</code>/<code>Shell</code> คืนค่าแบบ <code>Result</code> และ &quot;ต้องไม่ throw เด็ดขาด&quot; และ hook ใน config ก็ &quot;ต้องไม่ throw&quot; การแยกแบบนี้ทำให้ลูปมีทางจัดการผลลัพธ์ทางเดียวที่ขอบทุกด้าน โดยไม่ต้องเอา try/catch ไปพันกับ event handler</p>
+<p>เมื่อเข้าใจว่าลูปทำงานอย่างไรแล้ว คำถามถัดไปคือ <em>มันจำอะไรได้</em> และเก็บบทสนทนาไว้ที่ไหน — นั่นคือเรื่องของ session และ storage ใน <a href="09-state-session.html">บทที่ 9</a></p>
+
+<nav class="chnav"><a class="prev" href="07-provider-case.html"><span class="dir">← ก่อนหน้า</span><span class="t">กรณีศึกษา provider หนึ่งตัว</span></a><a class="next" href="09-state-session.html"><span class="dir">ถัดไป →</span><span class="t">State, session และ storage</span></a></nav>
+</article></main>

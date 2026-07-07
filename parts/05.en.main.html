@@ -1,0 +1,196 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 2 · Chapter 5</p>
+<h1>Streaming and the Unified Message Format</h1>
+<p class="lead">If <a href="04-model-catalog.html">Chapter 4</a> answered who pi-ai talks to, this chapter answers what language it talks in — the standard message format every provider is forced to speak, and the single event stream that flows back from the model piece by piece. It all comes down to one sentence: ten different providers, but the code above sees exactly the same event types.</p>
+
+<h2>Message: a neutral message format</h2>
+<p>Every conversation in Pi is represented by a single type called <code>Message</code>, a union of three roles:</p>
+<ul>
+<li><strong><code>UserMessage</code></strong> — what the user typed (text, or text plus images)</li>
+<li><strong><code>AssistantMessage</code></strong> — the model's reply, along with metadata (api, provider, model, usage, stopReason)</li>
+<li><strong><code>ToolResultMessage</code></strong> — the result of a tool call, fed back into the conversation</li>
+</ul>
+<p>What makes this format neutral enough to cover every provider is the <strong>content block</strong> — the body of a message isn't a single string, but an array of blocks of several kinds:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/types.ts:322" title="เปิดไฟล์นี้ที่บรรทัด 322 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/types.ts</span><span class="snip-lines">:322–350</span>
+    </a>
+    <span class="snip-cap">Four content block types: TextContent, ThinkingContent (signature/redaction), ImageContent, ToolCall</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 321;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">TextContent</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text&quot;</span>;</span><span class="cl">	<span class="hljs-attr">text</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	textSignature?: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// e.g., for OpenAI responses, message metadata (legacy id string or TextSignatureV1 JSON)</span></span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ThinkingContent</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking&quot;</span>;</span><span class="cl">	<span class="hljs-attr">thinking</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	thinkingSignature?: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// e.g., for OpenAI responses, the reasoning item ID</span></span><span class="cl">	<span class="hljs-comment">/** When true, the thinking content was redacted by safety filters. The opaque</span></span><span class="cl"><span class="hljs-comment">	 *  encrypted payload is stored in `thinkingSignature` so it can be passed back</span></span><span class="cl"><span class="hljs-comment">	 *  to the API for multi-turn continuity. */</span></span><span class="cl">	redacted?: <span class="hljs-built_in">boolean</span>;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ImageContent</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;image&quot;</span>;</span><span class="cl">	<span class="hljs-attr">data</span>: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// base64 encoded image data</span></span><span class="cl">	<span class="hljs-attr">mimeType</span>: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// e.g., &quot;image/jpeg&quot;, &quot;image/png&quot;</span></span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">ToolCall</span> {</span><span class="cl">	<span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolCall&quot;</span>;</span><span class="cl">	<span class="hljs-attr">id</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">arguments</span>: <span class="hljs-title class_">Record</span>&lt;<span class="hljs-built_in">string</span>, <span class="hljs-built_in">any</span>&gt;;</span><span class="cl">	thoughtSignature?: <span class="hljs-built_in">string</span>; <span class="hljs-comment">// Google-specific: opaque signature for reusing thought context</span></span><span class="cl">}</span></code></pre></div>
+</figure>
+<p><code>TextContent</code> is plain text. <code>ImageContent</code> holds image data as base64. <code>ToolCall</code> is the tool-invocation instruction the model emits (id, name, arguments). The most interesting block is <code>ThinkingContent</code> — it doesn't just hold the thinking text, it also carries a <code>thinkingSignature</code> (an opaque signature from the provider) and a <code>redacted</code> flag.</p>
+<div class="note"><span class="note-t">Why thinking needs a signature</span>In multi-turn conversations, some providers require the original thinking block to be sent back to preserve continuity of reasoning. Sometimes a safety filter censors the thinking content but keeps the encrypted payload in <code>thinkingSignature</code> — so Pi can send a redacted block back without ever seeing what's inside. It's a small detail, but it's exactly what correct support for reasoning-family models requires.</div>
+
+<h2>Context and Tool</h2>
+<p>What gets sent to the model on each call isn't just a list of messages — it's a <code>Context</code>, a bundle that combines the system prompt, the message history, and the list of tools the model is allowed to call:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/types.ts:433" title="เปิดไฟล์นี้ที่บรรทัด 433 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/types.ts</span><span class="snip-lines">:433–443</span>
+    </a>
+    <span class="snip-cap">Tool uses a TypeBox schema for parameters; Context = systemPrompt + messages + tools</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 432;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Tool</span>&lt;<span class="hljs-title class_">TParameters</span> <span class="hljs-keyword">extends</span> <span class="hljs-title class_">TSchema</span> = <span class="hljs-title class_">TSchema</span>&gt; {</span><span class="cl">	<span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">description</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">parameters</span>: <span class="hljs-title class_">TParameters</span>;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Context</span> {</span><span class="cl">	systemPrompt?: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">messages</span>: <span class="hljs-title class_">Message</span>[];</span><span class="cl">	tools?: <span class="hljs-title class_">Tool</span>[];</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>Each <code>Tool</code>'s <code>parameters</code> field is a <strong>TypeBox schema</strong> (<code>TSchema</code>), not raw JSON Schema. TypeBox was chosen because a single definition gives you both the schema to send to the model <em>and</em> the TypeScript type on the code side — so tools are type-safe from the moment you write them. We'll dig into the full tool architecture in <a href="11-tools.html">Chapter 11</a>.</p>
+<h2>The event stream: the core protocol</h2>
+<p>When you call a model, pi-ai doesn't hand back a single message at the end. It returns an <code>AssistantMessageEventStream</code> that emits an <code>AssistantMessageEvent</code> piece by piece while the model is still typing. This union of every event is <strong>the contract every provider has to honor</strong> — and it's the piece of code the research brief singled out as capable of "explaining the whole protocol in one place":</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/types.ts:453" title="เปิดไฟล์นี้ที่บรรทัด 453 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/types.ts</span><span class="snip-lines">:453–465</span>
+    </a>
+    <span class="snip-cap">AssistantMessageEvent — the entire streaming protocol in one definition: start → block start|delta|end → done|error</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 452;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">type</span> <span class="hljs-title class_">AssistantMessageEvent</span> =</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;start&quot;</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text_start&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text_delta&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">delta</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;text_end&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">content</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking_start&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking_delta&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">delta</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;thinking_end&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">content</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolcall_start&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolcall_delta&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">delta</span>: <span class="hljs-built_in">string</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;toolcall_end&quot;</span>; <span class="hljs-attr">contentIndex</span>: <span class="hljs-built_in">number</span>; <span class="hljs-attr">toolCall</span>: <span class="hljs-title class_">ToolCall</span>; <span class="hljs-attr">partial</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;done&quot;</span>; <span class="hljs-attr">reason</span>: <span class="hljs-title class_">Extract</span>&lt;<span class="hljs-title class_">StopReason</span>, <span class="hljs-string">&quot;stop&quot;</span> | <span class="hljs-string">&quot;length&quot;</span> | <span class="hljs-string">&quot;toolUse&quot;</span>&gt;; <span class="hljs-attr">message</span>: <span class="hljs-title class_">AssistantMessage</span> }</span><span class="cl">	| { <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;error&quot;</span>; <span class="hljs-attr">reason</span>: <span class="hljs-title class_">Extract</span>&lt;<span class="hljs-title class_">StopReason</span>, <span class="hljs-string">&quot;aborted&quot;</span> | <span class="hljs-string">&quot;error&quot;</span>&gt;; <span class="hljs-attr">error</span>: <span class="hljs-title class_">AssistantMessage</span> };</span></code></pre></div>
+</figure>
+<p>The event shape follows a predictable lifecycle: one <code>start</code> to open things, followed by a <code>*_start</code> → <code>*_delta</code> (repeatable) → <code>*_end</code> sequence for each block (text, thinking, or toolcall), closing with exactly one <code>done</code> (success) or <code>error</code> (aborted/failed). The diagram below lays the whole cycle out:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: StreamEvents Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 576.00 507.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 503)">
+<title>StreamEvents</title>
+<g id="clust1" class="cluster">
+<title>cluster_block</title>
+<path fill="transparent" stroke="#cbd5e1" d="M41,-158C41,-158 349,-158 349,-158 355,-158 361,-164 361,-170 361,-170 361,-407 361,-407 361,-413 355,-419 349,-419 349,-419 41,-419 41,-419 35,-419 29,-413 29,-407 29,-407 29,-170 29,-170 29,-164 35,-158 41,-158"/>
+<text text-anchor="start" x="37.5" y="-407.2" font-family="Times,serif" font-weight="bold" font-size="11.00">per content block</text>
+<text text-anchor="start" x="165.5" y="-407.2" font-family="Times,serif" font-size="11.00"> — text / thinking / toolcall</text>
+</g>
+<!-- start -->
+<g id="node1" class="node">
+<title>start</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="162" y="-499" width="256" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="166" y="-482.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">start</text>
+<text text-anchor="start" x="166" y="-472" font-family="Noto Sans Thai" font-size="10.00">Opens once · carries partial</text>
+</g>
+<!-- bstart -->
+<g id="node2" class="node">
+<title>bstart</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="98.5" y="-387" width="123" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="103" y="-370.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">*_start</text>
+<text text-anchor="start" x="103" y="-360" font-family="Noto Sans Thai" font-size="10.00">Opens a block</text>
+</g>
+<!-- start&#45;&gt;bstart -->
+<g id="edge4" class="edge">
+<title>start&#45;&gt;bstart</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M250.94,-462.85C238.44,-456.37 225,-448.28 214,-439 198.71,-426.1 184.88,-408.25 175.05,-393.94"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="177.33,-392.32 170.55,-387.23 172.68,-395.44 177.33,-392.32"/>
+<text text-anchor="middle" x="297" y="-430.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">Loops for every block</text>
+</g>
+<!-- error -->
+<g id="node6" class="node">
+<title>error</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="161.5" y="-36" width="353" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="166" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">error</text>
+<text text-anchor="start" x="166" y="-9" font-family="Noto Sans Thai" font-size="10.00">Aborted/failed · final error</text>
+</g>
+<!-- start&#45;&gt;error -->
+<g id="edge8" class="edge">
+<title>start&#45;&gt;error</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M349.8,-462.98C362.17,-457.09 374.12,-449.28 383,-439 403.79,-414.92 402,-401.81 402,-370 402,-370 402,-370 402,-102 402,-78.07 385.1,-56.81 368.67,-41.81"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="370.07,-39.31 362.2,-36.17 366.39,-43.53 370.07,-39.31"/>
+<text text-anchor="middle" x="485" y="-233.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">Failed right at the start</text>
+</g>
+<!-- bdelta -->
+<g id="node3" class="node">
+<title>bdelta</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="41" y="-302" width="200" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="45" y="-285.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">*_delta</text>
+<text text-anchor="start" x="45" y="-275" font-family="Noto Sans Thai" font-size="10.00">Content piece by piece</text>
+</g>
+<!-- bstart&#45;&gt;bdelta -->
+<g id="edge1" class="edge">
+<title>bstart&#45;&gt;bdelta</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M156.06,-350.8C153.36,-339.01 149.74,-323.16 146.72,-309.98"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="149.45,-309.35 144.93,-302.18 143.99,-310.6 149.45,-309.35"/>
+</g>
+<!-- bdelta&#45;&gt;bdelta -->
+<g id="edge2" class="edge">
+<title>bdelta&#45;&gt;bdelta</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M241.06,-291.35C258.16,-290.35 270,-287.9 270,-284 270,-280.77 261.88,-278.54 249.38,-277.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="249.26,-274.48 241.06,-276.65 248.82,-280.06 249.26,-274.48"/>
+<text text-anchor="middle" x="315" y="-281.5" font-family="Noto Sans Thai" font-size="10.00" fill="#64748b">Repeatable</text>
+</g>
+<!-- bend -->
+<g id="node4" class="node">
+<title>bend</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="91.5" y="-206" width="111" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="96" y="-189.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">*_end</text>
+<text text-anchor="start" x="96" y="-179" font-family="Noto Sans Thai" font-size="10.00">Closes a block</text>
+</g>
+<!-- bdelta&#45;&gt;bend -->
+<g id="edge3" class="edge">
+<title>bdelta&#45;&gt;bend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M142.1,-265.76C143.02,-251.32 144.35,-230.5 145.39,-214.19"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="148.19,-214.29 145.91,-206.13 142.6,-213.94 148.19,-214.29"/>
+</g>
+<!-- done -->
+<g id="node5" class="node">
+<title>done</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="0" y="-121" width="294" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-104.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">done</text>
+<text text-anchor="start" x="4" y="-94" font-family="Noto Sans Thai" font-size="10.00">Success · final message</text>
+</g>
+<!-- bend&#45;&gt;done -->
+<g id="edge5" class="edge">
+<title>bend&#45;&gt;done</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M147,-169.8C147,-158.12 147,-142.46 147,-129.35"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="149.8,-129.18 147,-121.18 144.2,-129.18 149.8,-129.18"/>
+</g>
+<!-- bend&#45;&gt;error -->
+<g id="edge6" class="edge">
+<title>bend&#45;&gt;error</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M202.64,-177.27C237.77,-168.35 281.54,-151.65 309,-121 327.95,-99.84 334.59,-67.14 336.88,-44.49"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="339.68,-44.55 337.56,-36.35 334.1,-44.09 339.68,-44.55"/>
+</g>
+<!-- done&#45;&gt;error -->
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 5.1</b> — The lifecycle of an AssistantMessageEvent — start opens once, each block loops start→delta→end, and it closes with exactly one done or error.</figcaption></figure>
+<h3>partial: the accumulated snapshot in every event</h3>
+<p>The cleverest detail in this protocol is that <strong>every event (except done/error) carries a <code>partial: AssistantMessage</code></strong> — a snapshot of the <em>entire</em> message as far as it has been assembled at that point. The consumer never has to accumulate the deltas itself; grab the latest <code>partial</code>, render it, and you always have an up-to-date picture. The <code>done</code> and <code>error</code> events, meanwhile, hand over the <em>final</em> message (<code>message</code>/<code>error</code>) directly.</p>
+<p>This design lets all three of Pi's modes (interactive, print, rpc) consume the same stream without any of them needing to understand the message-assembly logic — interactive mode renders <code>partial</code> frame by frame, print mode waits for <code>done</code> and prints once, and rpc mode turns each event into JSON on the outbound protocol (details in <a href="14-cli-modes.html">Chapter 14</a>).</p>
+<h3>.result() — collapsing the stream to a single message</h3>
+<p>For a caller who doesn't care about incremental updates and just wants the final answer, the stream exposes a <code>.result()</code> method that waits for <code>done</code>/<code>error</code> and returns a single <code>AssistantMessage</code>. This is exactly what <code>Models.complete()</code> and <code>completeSimple()</code> call under the hood — the "wait for one result" API is just a thin wrapper around the same stream, not a separate code path.</p>
+<h2>Errors are events, not exceptions</h2>
+<p>The principle we touched on in <a href="04-model-catalog.html">Chapter 4</a> gets enforced for real inside a wrapper called <code>lazyStream</code>. It hands the stream back to the caller immediately, then runs the setup work (dynamic imports, opening a connection, and the like) asynchronously in the background. If setup fails, it doesn't throw an exception — it converts the error into an <code>error</code> event and closes the stream:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/ai/src/api/lazy.ts:39" title="เปิดไฟล์นี้ที่บรรทัด 39 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/ai/src/api/lazy.ts</span><span class="snip-lines">:39–56</span>
+    </a>
+    <span class="snip-cap">lazyStream — returns the stream immediately; a failed setup becomes an error event, not a throw</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 38;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">lazyStream</span>(<span class="hljs-params"></span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">model</span>: <span class="hljs-title class_">Model</span>&lt;<span class="hljs-title class_">Api</span>&gt;,</span></span><span class="cl"><span class="hljs-params">	<span class="hljs-attr">setup</span>: () =&gt; <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">AsyncIterable</span>&lt;<span class="hljs-title class_">AssistantMessageEvent</span>&gt;&gt;,</span></span><span class="cl"><span class="hljs-params"></span>): <span class="hljs-title class_">AssistantMessageEventStream</span> {</span><span class="cl">	<span class="hljs-keyword">const</span> outer = <span class="hljs-keyword">new</span> <span class="hljs-title class_">AssistantMessageEventStream</span>();</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-title function_">setup</span>()</span><span class="cl">		.<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">inner</span>) =&gt;</span> {</span><span class="cl">			<span class="hljs-title function_">forwardStream</span>(outer, inner);</span><span class="cl">		})</span><span class="cl">		.<span class="hljs-title function_">catch</span>(<span class="hljs-function">(<span class="hljs-params">error</span>) =&gt;</span> {</span><span class="cl">			<span class="hljs-keyword">const</span> message = <span class="hljs-title function_">createSetupErrorMessage</span>(model, error);</span><span class="cl">			outer.<span class="hljs-title function_">push</span>({ <span class="hljs-attr">type</span>: <span class="hljs-string">&quot;error&quot;</span>, <span class="hljs-attr">reason</span>: <span class="hljs-string">&quot;error&quot;</span>, <span class="hljs-attr">error</span>: message });</span><span class="cl">			outer.<span class="hljs-title function_">end</span>(message);</span><span class="cl">		});</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">return</span> outer;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>The architectural payoff is that <strong>the caller has exactly one way to handle the result</strong>, whether the call succeeds, gets aborted, or fails before the connection is even established. Everything arrives as an event read from the same stream — there's no try/catch mixed in with an event handler for you to get wrong. And because <code>lazyStream</code> returns an object immediately, calling a model never blocks the caller's thread, even while auth or the network isn't ready yet.</p>
+<p>The message format and event stream you've seen in this chapter stay neutral only because a "translator" sits behind the scenes, converting back and forth between them and each provider's actual wire format. And before that translation can even happen, the request has to clear its first checkpoint: authentication. Up next, we'll look at how pi-ai solves the credential and OAuth problem safely and in a thread-safe way.</p>
+
+<nav class="chnav"><a class="prev" href="04-model-catalog.html"><span class="dir">← Previous</span><span class="t">The Model Catalog and Provider Abstraction</span></a><a class="next" href="06-auth.html"><span class="dir">Next →</span><span class="t">Auth and OAuth</span></a></nav>
+</article></main>

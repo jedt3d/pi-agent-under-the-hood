@@ -1,0 +1,187 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 5 · บทที่ 13</p>
+<h1>pi-tui กับ differential rendering</h1>
+<p class="lead">ภาคก่อน ๆ เดินจากชั้น LLM ขึ้นมาถึงแกนเอเจนต์ เครื่องมือ และความปลอดภัย ภาคนี้ขึ้นมาถึงชั้นบนสุดที่ผู้ใช้เห็นจริง — ส่วนติดต่อผู้ใช้ pi-tui เป็นไลบรารี TUI ที่พึ่งดีเพนเดนซีน้อยมาก และถูกสร้างขึ้นรอบไอเดียใหญ่เพียงข้อเดียว: <strong>differential rendering</strong> เทียบเฟรมใหม่กับเฟรมก่อนหน้าทีละบรรทัด แล้วปล่อยเฉพาะ escape sequence ที่จำเป็นเพื่อ “แปะทับ” เฉพาะส่วนที่เปลี่ยน ผลคือการสตรีมข้อความ สปินเนอร์ และ editor ที่ลื่นไหลไม่กระพริบ</p>
+
+<h2>Component: สัญญาเดียวของทั้งไลบรารี</h2>
+<p>ทุกอย่างบนหน้าจอเป็น <code>Component</code> และสัญญาของ component แคบมากจนอธิบายทั้งไลบรารีได้ในไม่กี่บรรทัด:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/tui/src/tui.ts:64" title="เปิดไฟล์นี้ที่บรรทัด 64 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/tui/src/tui.ts</span><span class="snip-lines">:64–88</span>
+    </a>
+    <span class="snip-cap">สัญญา Component: render(width) คืนอาร์เรย์ string แบบ pure, handleInput ที่เลือกได้, ธง wantsKeyRelease และ invalidate()</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 63;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Component</span> {</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * Render the component to lines for the given viewport width</span></span><span class="cl"><span class="hljs-comment">	 * <span class="hljs-doctag">@param</span> <span class="hljs-variable">width</span> - Current viewport width</span></span><span class="cl"><span class="hljs-comment">	 * <span class="hljs-doctag">@returns</span> Array of strings, each representing a line</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	<span class="hljs-title function_">render</span>(<span class="hljs-attr">width</span>: <span class="hljs-built_in">number</span>): <span class="hljs-built_in">string</span>[];</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * Optional handler for keyboard input when component has focus</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	handleInput?(<span class="hljs-attr">data</span>: <span class="hljs-built_in">string</span>): <span class="hljs-built_in">void</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * If true, component receives key release events (Kitty protocol).</span></span><span class="cl"><span class="hljs-comment">	 * Default is false - release events are filtered out.</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	wantsKeyRelease?: <span class="hljs-built_in">boolean</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment">	 * Invalidate any cached rendering state.</span></span><span class="cl"><span class="hljs-comment">	 * Called when theme changes or when component needs to re-render from scratch.</span></span><span class="cl"><span class="hljs-comment">	 */</span></span><span class="cl">	<span class="hljs-title function_">invalidate</span>(): <span class="hljs-built_in">void</span>;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>หัวใจคือ <code>render(width)</code> — รับความกว้าง viewport แล้วคืนอาร์เรย์ของสตริง หนึ่งสตริงต่อหนึ่งบรรทัด เมท็อดนี้ต้องเป็น <strong>pure</strong> (ไม่มีผลข้างเคียง วาดกี่ครั้งก็ได้ผลเดิม) เพราะ engine จะเรียกมันซ้ำ ๆ เพื่อประกอบเฟรมใหม่ทุกครั้ง ส่วน <code>handleInput</code> เป็นทางเลือกสำหรับ component ที่รับคีย์บอร์ดได้ตอน focus และ <code>invalidate()</code> ใช้ล้าง cache ตอนธีมเปลี่ยน</p>
+<p>การประกอบทำโดยการบรรจุ (containment): <code>Container</code> ต่ออาร์เรย์บรรทัดของลูก ๆ เข้าด้วยกัน และ <code>TUI extends Container</code> ทำให้รากของต้นไม้ component เป็นตัว render engine ในตัวเอง component ที่เป็นเจ้าของ cursor ถูกทำเครื่องหมายด้วย <code>Focusable</code> การออกแบบที่แคบนี้คือเหตุผลที่ทั้ง editor สปินเนอร์ และข้อความสตรีมมิ่งใช้กลไก diff เดียวกันได้โดยไม่รู้จักกันเลย</p>
+<h2>ลูป render ที่ throttle ที่ 16ms</h2>
+<p>component ไม่ได้วาดตัวเองทันทีที่มีอะไรเปลี่ยน แต่จะเรียก <code>requestRender()</code> เพื่อ “ขอ” ให้วาด engine รวบคำขอเหล่านี้ด้วย <code>process.nextTick</code> แล้วปล่อยการวาดจริงผ่าน <code>scheduleRender()</code> ที่ถูก throttle ไว้ที่ <code>MIN_RENDER_INTERVAL_MS = 16</code> — ราว 60 เฟรมต่อวินาที ผลคือแม้โมเดลจะปล่อย token เป็นร้อย ๆ ชิ้นต่อวินาที การวาดจริงก็ถูกรวบเป็นเฟรมพอดี ๆ ไม่ทำให้ terminal สำลัก</p>
+<h2>การ diff: สแกนบรรทัดแรกและบรรทัดสุดท้ายที่เปลี่ยน</h2>
+<p>เมื่อถึงเวลาวาด <code>doRender()</code> จะ render ทั้งต้นไม้ให้ได้ <code>newLines</code> แล้วเทียบกับ <code>previousLines</code> ที่จำไว้จากเฟรมก่อน มันไม่ได้ล้างทั้งจอแล้วเขียนใหม่ — มันสแกนหาเพียง <strong>บรรทัดแรกและบรรทัดสุดท้ายที่ต่างกัน</strong>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/tui/src/tui.ts:1368" title="เปิดไฟล์นี้ที่บรรทัด 1368 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/tui/src/tui.ts</span><span class="snip-lines">:1368–1393</span>
+    </a>
+    <span class="snip-cap">สแกนหา firstChanged/lastChanged ทีละบรรทัด และกรณีที่เฟรมใหม่ยาวกว่าเดิม (บรรทัดที่ต่อเพิ่ม)</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 1367;"><code><span class="cl"><span class="hljs-keyword">let</span> firstChanged = -<span class="hljs-number">1</span>;</span><span class="cl"><span class="hljs-keyword">let</span> lastChanged = -<span class="hljs-number">1</span>;</span><span class="cl"><span class="hljs-keyword">const</span> maxLines = <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">max</span>(newLines.<span class="hljs-property">length</span>, <span class="hljs-variable language_">this</span>.<span class="hljs-property">previousLines</span>.<span class="hljs-property">length</span>);</span><span class="cl"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">let</span> i = <span class="hljs-number">0</span>; i &lt; maxLines; i++) {</span><span class="cl">	<span class="hljs-keyword">const</span> oldLine = i &lt; <span class="hljs-variable language_">this</span>.<span class="hljs-property">previousLines</span>.<span class="hljs-property">length</span> ? <span class="hljs-variable language_">this</span>.<span class="hljs-property">previousLines</span>[i] : <span class="hljs-string">&quot;&quot;</span>;</span><span class="cl">	<span class="hljs-keyword">const</span> newLine = i &lt; newLines.<span class="hljs-property">length</span> ? newLines[i] : <span class="hljs-string">&quot;&quot;</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">if</span> (oldLine !== newLine) {</span><span class="cl">		<span class="hljs-keyword">if</span> (firstChanged === -<span class="hljs-number">1</span>) {</span><span class="cl">			firstChanged = i;</span><span class="cl">		}</span><span class="cl">		lastChanged = i;</span><span class="cl">	}</span><span class="cl">}</span><span class="cl"><span class="hljs-keyword">const</span> appendedLines = newLines.<span class="hljs-property">length</span> &gt; <span class="hljs-variable language_">this</span>.<span class="hljs-property">previousLines</span>.<span class="hljs-property">length</span>;</span><span class="cl"><span class="hljs-keyword">if</span> (appendedLines) {</span><span class="cl">	<span class="hljs-keyword">if</span> (firstChanged === -<span class="hljs-number">1</span>) {</span><span class="cl">		firstChanged = <span class="hljs-variable language_">this</span>.<span class="hljs-property">previousLines</span>.<span class="hljs-property">length</span>;</span><span class="cl">	}</span><span class="cl">	lastChanged = newLines.<span class="hljs-property">length</span> - <span class="hljs-number">1</span>;</span><span class="cl">}</span><span class="cl"><span class="hljs-keyword">if</span> (firstChanged !== -<span class="hljs-number">1</span>) {</span><span class="cl">	<span class="hljs-keyword">const</span> expandedRange = <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">expandChangedRangeForKittyImages</span>(firstChanged, lastChanged, newLines);</span><span class="cl">	firstChanged = expandedRange.<span class="hljs-property">firstChanged</span>;</span><span class="cl">	lastChanged = expandedRange.<span class="hljs-property">lastChanged</span>;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>ได้ช่วง <code>[firstChanged, lastChanged]</code> มาแล้ว engine ก็เลื่อน hardware cursor ไปที่บรรทัดแรกที่ต่าง ล้างแต่ละบรรทัดในช่วงด้วย <code>\x1b[2K</code> แล้วเขียนทับเฉพาะช่วงนั้น การวาดทั้งชุดถูกห่อไว้ในโหมด <strong>synchronized output</strong> <code>\x1b[?2026h … \x1b[?2026l</code> เพื่อให้ terminal แปะภาพทั้งหมดในคราวเดียวแบบ atomic — ไม่มีการฉีกภาพ (tearing) ให้เห็นครึ่ง ๆ กลาง ๆ แผนภาพต่อไปนี้สรุปเส้นทางการตัดสินใจทั้งหมด:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: DifferentialRender Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 591.00 445.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 441)">
+<title>DifferentialRender</title>
+<!-- newf -->
+<g id="node1" class="node">
+<title>newf</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="163.5" y="-437" width="205" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="168" y="-420.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">เฟรมใหม่</text>
+<text text-anchor="start" x="168" y="-410" font-family="Noto Sans Thai" font-size="10.00">render(width) ทั้งต้นไม้</text>
+</g>
+<!-- prev -->
+<g id="node2" class="node">
+<title>prev</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="68" y="-364" width="194" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="72" y="-347.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">เฟรมก่อนหน้า</text>
+<text text-anchor="start" x="72" y="-337" font-family="Noto Sans Thai" font-size="10.00">previousLines ที่จำไว้</text>
+</g>
+<!-- newf&#45;&gt;prev -->
+<!-- scan -->
+<g id="node3" class="node">
+<title>scan</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="128" y="-291" width="208" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="132" y="-274.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">สแกนทีละบรรทัด</text>
+<text text-anchor="start" x="132" y="-264" font-family="Noto Sans Thai" font-size="10.00">หา first/last changed line</text>
+</g>
+<!-- newf&#45;&gt;scan -->
+<g id="edge2" class="edge">
+<title>newf&#45;&gt;scan</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M271.59,-400.91C276.72,-382.43 282.35,-352.33 274,-328 270.15,-316.79 262.93,-306.12 255.54,-297.26"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="257.55,-295.32 250.17,-291.15 253.35,-299.01 257.55,-295.32"/>
+</g>
+<!-- prev&#45;&gt;scan -->
+<g id="edge3" class="edge">
+<title>prev&#45;&gt;scan</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M181.22,-327.81C189.94,-318.57 200.82,-307.04 210.27,-297.03"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="212.48,-298.77 215.93,-291.03 208.4,-294.93 212.48,-298.77"/>
+</g>
+<!-- decW -->
+<g id="node4" class="node">
+<title>decW</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="232,-218 212,-198 232,-178 252,-198 232,-218"/>
+<text text-anchor="start" x="0" y="-222.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">width/height เปลี่ยน?</text>
+</g>
+<!-- scan&#45;&gt;decW -->
+<g id="edge4" class="edge">
+<title>scan&#45;&gt;decW</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M232,-254.7C232,-246.22 232,-235.81 232,-226.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="234.8,-226.23 232,-218.23 229.2,-226.23 234.8,-226.23"/>
+</g>
+<!-- full -->
+<g id="node5" class="node">
+<title>full</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="101" y="-128" width="194" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="105" y="-111.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">วาดใหม่ทั้งจอ</text>
+<text text-anchor="start" x="105" y="-101" font-family="Noto Sans Thai" font-size="10.00">full redraw</text>
+</g>
+<!-- decW&#45;&gt;full -->
+<g id="edge5" class="edge">
+<title>decW&#45;&gt;full</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M226.54,-183.18C221.49,-170.41 213.86,-151.12 207.76,-135.7"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="210.28,-134.45 204.74,-128.04 205.07,-136.51 210.28,-134.45"/>
+<text text-anchor="middle" x="237.5" y="-151.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ใช่</text>
+</g>
+<!-- decWide -->
+<g id="node6" class="node">
+<title>decWide</title>
+<polygon fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" points="340,-130 320,-110 340,-90 360,-110 340,-130"/>
+<text text-anchor="start" x="97" y="-134.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">บรรทัดกว้างเกิน?</text>
+</g>
+<!-- decW&#45;&gt;decWide -->
+<g id="edge6" class="edge">
+<title>decW&#45;&gt;decWide</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M242.75,-188.44C261.51,-173.5 300.37,-142.56 322.87,-124.64"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="324.78,-126.7 329.29,-119.53 321.29,-122.32 324.78,-126.7"/>
+<text text-anchor="middle" x="312.5" y="-151.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่</text>
+</g>
+<!-- crash -->
+<g id="node7" class="node">
+<title>crash</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="152" y="-39" width="148" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="156" y="-22.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">crash&#45;log + throw</text>
+<text text-anchor="start" x="156" y="-12" font-family="Noto Sans Thai" font-size="10.00">เขียน pi&#45;crash.log</text>
+</g>
+<!-- decWide&#45;&gt;crash -->
+<g id="edge7" class="edge">
+<title>decWide&#45;&gt;crash</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M329.07,-100.66C312.16,-87.75 279.08,-62.51 254.95,-44.09"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="256.46,-41.72 248.4,-39.09 253.06,-46.17 256.46,-41.72"/>
+<text text-anchor="middle" x="309.5" y="-63.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ใช่</text>
+</g>
+<!-- patch -->
+<g id="node8" class="node">
+<title>patch</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="325" y="-42" width="258" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="329" y="-27.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">clear + rewrite เฉพาะช่วง</text>
+<text text-anchor="start" x="329" y="-17" font-family="Noto Sans Thai" font-size="10.00">ครอบด้วย synchronized output</text>
+<text text-anchor="start" x="329" y="-7" font-family="Noto Sans Thai" font-size="10.00">(atomic paint)</text>
+</g>
+<!-- decWide&#45;&gt;patch -->
+<g id="edge8" class="edge">
+<title>decWide&#45;&gt;patch</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M350.93,-100.66C366.93,-88.45 397.38,-65.21 421.05,-47.15"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="422.87,-49.28 427.53,-42.2 419.47,-44.83 422.87,-49.28"/>
+<text text-anchor="middle" x="422.5" y="-63.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 13.1</b> — จากเฟรมใหม่ + เฟรมก่อนหน้า → สแกนบรรทัดที่เปลี่ยน → เขียนทับเฉพาะช่วงภายใน synchronized output หรือวาดใหม่ทั้งจอเมื่อ width เปลี่ยน</figcaption></figure>
+<p>การ diff แบบนี้ถูกต้องได้เพราะมีเงื่อนไข “ถอย” ที่ชัดเจน: เฟรมแรก, การเปลี่ยน <strong>width</strong>, การเปลี่ยนความสูง หรือเนื้อหาที่หดลง จะ trigger การ <strong>วาดใหม่ทั้งจอ</strong> (full redraw) แทน เพราะการ diff บางส่วนไม่ปลอดภัยเมื่อพิกัดของทุกบรรทัดขยับ</p>
+<h2>แนวป้องกันที่ก้าวร้าว: บรรทัดกว้างเกินคือ crash</h2>
+<p>จุดที่สะท้อนวิศวกรรมของ pi-tui ได้ดีคือมันไม่ยอมวาดสิ่งที่จะทำให้ diff ผิดพลาดเงียบ ๆ ถ้าบรรทัดใดมีความกว้างที่มองเห็นได้ (<code>visibleWidth</code>) เกินความกว้าง terminal — ซึ่งจะทำให้ terminal ตัดบรรทัด (soft-wrap) เองและทำให้การนับบรรทัดของ engine เพี้ยนทันที — มันจะเขียน log ลงไฟล์ crash แล้ว <strong>โยน error ทิ้ง</strong>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/tui/src/tui.ts:1519" title="เปิดไฟล์นี้ที่บรรทัด 1519 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/tui/src/tui.ts</span><span class="snip-lines">:1519–1547</span>
+    </a>
+    <span class="snip-cap">บรรทัดที่กว้างเกิน terminal จะเขียน pi-crash.log พร้อมทุกบรรทัดที่ render แล้วโยน error พร้อมคำแนะนำให้ใช้ truncateToWidth()</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 1518;"><code><span class="cl">buffer += <span class="hljs-string">&quot;\x1b[2K&quot;</span>; <span class="hljs-comment">// Clear current line</span></span><span class="cl"><span class="hljs-keyword">if</span> (!isImage &amp;&amp; <span class="hljs-title function_">visibleWidth</span>(line) &gt; width) {</span><span class="cl">	<span class="hljs-comment">// Log all lines to crash file for debugging</span></span><span class="cl">	<span class="hljs-keyword">const</span> crashLogPath = path.<span class="hljs-title function_">join</span>(os.<span class="hljs-title function_">homedir</span>(), <span class="hljs-string">&quot;.pi&quot;</span>, <span class="hljs-string">&quot;agent&quot;</span>, <span class="hljs-string">&quot;pi-crash.log&quot;</span>);</span><span class="cl">	<span class="hljs-keyword">const</span> crashData = [</span><span class="cl">		<span class="hljs-string">`Crash at <span class="hljs-subst">${<span class="hljs-keyword">new</span> <span class="hljs-built_in">Date</span>().toISOString()}</span>`</span>,</span><span class="cl">		<span class="hljs-string">`Terminal width: <span class="hljs-subst">${width}</span>`</span>,</span><span class="cl">		<span class="hljs-string">`Line <span class="hljs-subst">${i}</span> visible width: <span class="hljs-subst">${visibleWidth(line)}</span>`</span>,</span><span class="cl">		<span class="hljs-string">&quot;&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;=== All rendered lines ===&quot;</span>,</span><span class="cl">		...newLines.<span class="hljs-title function_">map</span>(<span class="hljs-function">(<span class="hljs-params">l, idx</span>) =&gt;</span> <span class="hljs-string">`[<span class="hljs-subst">${idx}</span>] (w=<span class="hljs-subst">${visibleWidth(l)}</span>) <span class="hljs-subst">${l}</span>`</span>),</span><span class="cl">		<span class="hljs-string">&quot;&quot;</span>,</span><span class="cl">	].<span class="hljs-title function_">join</span>(<span class="hljs-string">&quot;\n&quot;</span>);</span><span class="cl">	fs.<span class="hljs-title function_">mkdirSync</span>(path.<span class="hljs-title function_">dirname</span>(crashLogPath), { <span class="hljs-attr">recursive</span>: <span class="hljs-literal">true</span> });</span><span class="cl">	fs.<span class="hljs-title function_">writeFileSync</span>(crashLogPath, crashData);</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Clean up terminal state before throwing</span></span><span class="cl">	<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">stop</span>();</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> errorMsg = [</span><span class="cl">		<span class="hljs-string">`Rendered line <span class="hljs-subst">${i}</span> exceeds terminal width (<span class="hljs-subst">${visibleWidth(line)}</span> &gt; <span class="hljs-subst">${width}</span>).`</span>,</span><span class="cl">		<span class="hljs-string">&quot;&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;This is likely caused by a custom TUI component not truncating its output.&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;Use visibleWidth() to measure and truncateToWidth() to truncate lines.&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;&quot;</span>,</span><span class="cl">		<span class="hljs-string">`Debug log written to: <span class="hljs-subst">${crashLogPath}</span>`</span>,</span><span class="cl">	].<span class="hljs-title function_">join</span>(<span class="hljs-string">&quot;\n&quot;</span>);</span><span class="cl">	<span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(errorMsg);</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>นี่คือการเลือกจงใจ: ยอมพังดัง ๆ พร้อม log ที่ diagnose ได้ ดีกว่าปล่อยให้หน้าจอเพี้ยนแบบหาสาเหตุไม่เจอ ข้อความ error ยังชี้ตรง ๆ ว่าสาเหตุมักมาจาก component ที่ไม่ truncate เอาต์พุตของตัวเอง</p>
+<div class="note"><span class="note-t">สอง cursor บนหน้าจอเดียว</span>pi-tui ติดตาม cursor สองตัวโดยตั้งใจ: บล็อกกลับสี (inverse-video) ที่ <em>มองเห็น</em>ได้ วาดโดย editor เอง กับ cursor จริงของ hardware ที่ <em>มองไม่เห็น</em> ซึ่งจำเป็นสำหรับ IME (การพิมพ์ภาษาที่ต้อง compose อักษร) editor ปล่อย marker ความกว้างศูนย์ (<code>CURSOR_MARKER</code>) ให้ compositor รู้ว่าจะวาง hardware cursor ตรงไหน เพื่อให้หน้าต่าง candidate ของ IME โผล่ถูกที่ ขณะที่บล็อกที่ผู้ใช้เห็นยังอยู่ตำแหน่งที่ตั้งใจ</div>
+
+<h2>ทำไมไม่ใช้ alternate screen</h2>
+<p>รายละเอียดสุดท้ายที่กำหนดคาแรกเตอร์ของ pi-tui คือมัน <strong>จงใจไม่ใช้ alternate screen</strong> ของ terminal (โหมดเต็มจอที่แอปอย่าง vim หรือ less ใช้) การไม่ใช้ alternate screen หมายความว่าเอาต์พุตของ Pi ยังคงอยู่ใน <strong>scrollback ปกติ</strong> ของ terminal — เลื่อนขึ้นไปดูประวัติได้ตามธรรมชาติ คัดลอกข้อความได้ และเมื่อออกจากโปรแกรม บทสนทนาก็ยังคาอยู่บนหน้าจอเหมือน CLI ทั่วไป แลกกับความซับซ้อนที่มากขึ้นในตัว diff (เพราะต้องจัดการ scroll region เอง) แต่ได้ประสบการณ์ที่กลมกลืนกับ shell มากกว่า</p>
+<div class="note"><span class="note-t">Gotcha: MAC address ที่ถูกอ่านผิดเป็น key release</span>โปรโตคอลคีย์บอร์ดแบบ Kitty ส่งสัญญาณ “ปล่อยปุ่ม” (key release) มาในรูปแบบที่มี <code>:3</code> อยู่ ทำให้ pi-tui ต้องระวังว่าเนื้อหาที่ผู้ใช้ <em>วาง</em> (paste) เช่น MAC address <code>90:62:3F</code> จะไม่ถูกอ่านผิดว่าเป็น key release ตัว <code>isKeyRelease()</code> จึงเช็ก bracketed-paste marker (<code>\x1b[200~</code>) ก่อนเป็นด่านแรก แล้วค่อยเทียบรูปแบบ release — รายละเอียดเล็ก ๆ ที่ต้องเจอปัญหาจริงถึงจะรู้ว่าต้องกัน</div>
+
+<p>pi-tui จบลงตรงนี้ในฐานะ “เครื่องยนต์วาดภาพ” ที่ไม่รู้จักเอเจนต์เลย บทถัดไปเราจะขึ้นไปดูฝั่งที่ใช้มัน — CLI ของ coding-agent และโหมดการทำงานสามแบบที่ทั้งหมดบริโภค event stream ชุดเดียวกัน</p>
+
+<nav class="chnav"><a class="prev" href="12-security.html"><span class="dir">← ก่อนหน้า</span><span class="t">Permission model และ sandbox</span></a><a class="next" href="14-cli-modes.html"><span class="dir">ถัดไป →</span><span class="t">coding-agent CLI และโหมดต่าง ๆ</span></a></nav>
+</article></main>

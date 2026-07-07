@@ -1,0 +1,157 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 5 · Chapter 14</p>
+<h1>The coding-agent CLI and Its Modes</h1>
+<p class="lead">If <a href="13-tui.html">Chapter 13</a> explained how Pi draws the screen, this chapter answers how it <em>starts up</em> — and where it splits into different modes. The whole chapter comes down to one point: Pi's three modes are just thin consumers of the same <code>AgentSession</code> — one event stream, three renderers.</p>
+
+<h2>bootstrap: cli.ts → main.ts → AgentSession</h2>
+<p>The entry point is <code>src/cli.ts</code> — a 20-line shim that sets <code>process.title</code>, sets the <code>PI_CODING_AGENT</code> flag, silences warnings, and then does one important thing before anything else: <strong>configures the undici global dispatcher before any provider SDK loads</strong>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/cli.ts:9" title="เปิดไฟล์นี้ที่บรรทัด 9 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/cli.ts</span><span class="snip-lines">:9–20</span>
+    </a>
+    <span class="snip-cap">cli.ts calls configureHttpDispatcher() before main() so every request a provider SDK fires uses the same dispatcher</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 8;"><code><span class="cl"><span class="hljs-keyword">import</span> { configureHttpDispatcher } <span class="hljs-keyword">from</span> <span class="hljs-string">&quot;./core/http-dispatcher.ts&quot;</span>;</span><span class="cl"><span class="hljs-keyword">import</span> { main } <span class="hljs-keyword">from</span> <span class="hljs-string">&quot;./main.ts&quot;</span>;</span><span class="cl">&nbsp;</span><span class="cl">process.<span class="hljs-property">title</span> = <span class="hljs-variable constant_">APP_NAME</span>;</span><span class="cl">process.<span class="hljs-property">env</span>.<span class="hljs-property">PI_CODING_AGENT</span> = <span class="hljs-string">&quot;true&quot;</span>;</span><span class="cl">process.<span class="hljs-property">emitWarning</span> = (<span class="hljs-function">() =&gt;</span> {}) <span class="hljs-keyword">as</span> <span class="hljs-keyword">typeof</span> process.<span class="hljs-property">emitWarning</span>;</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">// Configure undici&#x27;s global dispatcher before provider SDKs issue requests.</span></span><span class="cl"><span class="hljs-comment">// Runtime settings are applied once SettingsManager has loaded global/project settings.</span></span><span class="cl"><span class="hljs-title function_">configureHttpDispatcher</span>();</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-title function_">main</span>(process.<span class="hljs-property">argv</span>.<span class="hljs-title function_">slice</span>(<span class="hljs-number">2</span>));</span></code></pre></div>
+</figure>
+<p>This ordering matters because undici remembers whichever dispatcher it sees on first load. If a provider SDK loads first, your global proxy/timeout settings simply won't take effect. From there, <code>cli.ts</code> hands off to <code>main()</code>, which does all the heavy lifting: bootstrap <code>SettingsManager</code> (starting with <code>projectTrusted: false</code>) → short-circuit commands like <code>pi update</code>/config → parse arguments → handle <code>--version</code>/<code>--export</code></p>
+<p>The key decision point is <code>resolveAppMode</code>, which picks a mode based on flags and the state of stdin/stdout:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/main.ts:100" title="เปิดไฟล์นี้ที่บรรทัด 100 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/main.ts</span><span class="snip-lines">:100–111</span>
+    </a>
+    <span class="snip-cap">resolveAppMode: --mode rpc → rpc; --mode json → json; --print or no TTY → print; everything else → interactive</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 99;"><code><span class="cl"><span class="hljs-keyword">function</span> <span class="hljs-title function_">resolveAppMode</span>(<span class="hljs-params"><span class="hljs-attr">parsed</span>: <span class="hljs-title class_">Args</span>, <span class="hljs-attr">stdinIsTTY</span>: <span class="hljs-built_in">boolean</span>, <span class="hljs-attr">stdoutIsTTY</span>: <span class="hljs-built_in">boolean</span></span>): <span class="hljs-title class_">AppMode</span> {</span><span class="cl">	<span class="hljs-keyword">if</span> (parsed.<span class="hljs-property">mode</span> === <span class="hljs-string">&quot;rpc&quot;</span>) {</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-string">&quot;rpc&quot;</span>;</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">if</span> (parsed.<span class="hljs-property">mode</span> === <span class="hljs-string">&quot;json&quot;</span>) {</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-string">&quot;json&quot;</span>;</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">if</span> (parsed.<span class="hljs-property">print</span> || !stdinIsTTY || !stdoutIsTTY) {</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-string">&quot;print&quot;</span>;</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">return</span> <span class="hljs-string">&quot;interactive&quot;</span>;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>This logic reveals a useful behavior: if stdin or stdout isn't a TTY (say, piped into a script), Pi automatically falls back to <strong>print</strong> mode — it runs non-interactively without you having to pass any extra flag. <code>json</code> is simply a variant of print that emits JSON output instead.</p>
+<p>Before it reaches a mode, <code>main()</code> also has to <strong>resolve the session</strong> — deciding which session to open, following the priority order of <code>--fork</code> / <code>--session</code> / <code>--resume</code> / <code>--continue</code> / <code>--session-id</code> / <code>--no-session</code> (the session's cwd can differ from the process's cwd). It builds a runtime scoped to that cwd (SettingsManager plus trust, the resource loader, the model registry, extensions), wraps all of it in a runtime that can be rebuilt on reload or switch, and only then dispatches to the chosen mode.</p>
+<h2>One event stream, three renderers</h2>
+<p>Here's the chapter's takeaway: once bootstrap finishes, all three modes are <strong>thin consumers of that same <code>AgentSession</code></strong>. None of them carries its own agent logic. Each mode does exactly two things: call <code>session.prompt(...)</code> to drive a turn, and subscribe to the events flowing back through <code>session.subscribe(evt =&gt; …)</code>. The only thing that differs is <strong>how</strong> each one renders those events:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: ThreeModesOneStream Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 495.00 385.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 381)">
+<title>ThreeModesOneStream</title>
+<!-- cli -->
+<g id="node1" class="node">
+<title>cli</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="220" y="-377" width="267" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="224.5" y="-360.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">cli.ts → main.ts</text>
+<text text-anchor="start" x="224.5" y="-350" font-family="Noto Sans Thai" font-size="10.00">Configure undici · resolveAppMode · resolve session</text>
+</g>
+<!-- sess -->
+<g id="node2" class="node">
+<title>sess</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="229.5" y="-296" width="248" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="233.5" y="-281.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">AgentSession</text>
+<text text-anchor="start" x="233.5" y="-271" font-family="Noto Sans Thai" font-size="10.00">session.prompt(…) drives the turn</text>
+<text text-anchor="start" x="233.5" y="-261" font-family="Noto Sans Thai" font-size="10.00">session.subscribe(evt =&gt; …) streams events</text>
+</g>
+<!-- cli&#45;&gt;sess -->
+<g id="edge1" class="edge">
+<title>cli&#45;&gt;sess</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M353.5,-340.61C353.5,-330.07 353.5,-316.37 353.5,-304.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="356.3,-304.26 353.5,-296.26 350.7,-304.26 356.3,-304.26"/>
+</g>
+<!-- inter -->
+<g id="node3" class="node">
+<title>inter</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="76" y="-198" width="231" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="80.5" y="-181.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">interactive</text>
+<text text-anchor="start" x="80.5" y="-171" font-family="Noto Sans Thai" font-size="10.00">renders through pi&#45;tui, frame by frame</text>
+</g>
+<!-- sess&#45;&gt;inter -->
+<g id="edge2" class="edge">
+<title>sess&#45;&gt;inter</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M234.44,-253.99C213.58,-248.11 196.35,-240.82 189.5,-232 183.93,-224.82 183.14,-215.2 184.2,-206.26"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="186.97,-206.68 185.61,-198.32 181.46,-205.71 186.97,-206.68"/>
+<text text-anchor="middle" x="260.5" y="-223.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">a single event stream</text>
+</g>
+<!-- print -->
+<g id="node4" class="node">
+<title>print</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="0" y="-117" width="383" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4.5" y="-100.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">print</text>
+<text text-anchor="start" x="4.5" y="-90" font-family="Noto Sans Thai" font-size="10.00">one-shot JSON, or the final block of text</text>
+</g>
+<!-- sess&#45;&gt;print -->
+<g id="edge3" class="edge">
+<title>sess&#45;&gt;print</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M352.64,-253.89C350.61,-229.51 343.83,-188.4 321.5,-162 305.54,-143.13 282.53,-129.59 260.29,-120.08"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="261.25,-117.45 252.79,-117 259.13,-122.63 261.25,-117.45"/>
+</g>
+<!-- rpc -->
+<g id="node5" class="node">
+<title>rpc</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="158.5" y="-36" width="300" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="162.5" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">rpc</text>
+<text text-anchor="start" x="162.5" y="-9" font-family="Noto Sans Thai" font-size="10.00">headless · JSON, line by line, over stdout</text>
+</g>
+<!-- sess&#45;&gt;rpc -->
+<g id="edge4" class="edge">
+<title>sess&#45;&gt;rpc</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M366.62,-253.96C388.64,-217.57 427.8,-139.03 397.5,-81 388.43,-63.62 372.01,-50.12 355.72,-40.22"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="357.1,-37.78 348.77,-36.2 354.3,-42.63 357.1,-37.78"/>
+</g>
+<!-- inter&#45;&gt;print -->
+<!-- print&#45;&gt;rpc -->
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 14.1</b> — AgentSession emits a single event stream → interactive renders it through pi-tui, print prints JSON/text, rpc sends JSON line by line</figcaption></figure>
+<p>This seam holds up remarkably well because <code>session.subscribe</code>/<code>prompt</code> is the one contract every mode has to know — the agent core knows nothing about presentation. It's the same idea we saw at the event-stream level of pi-ai in <a href="05-streaming.html">Chapter 5</a>, just lifted up one layer.</p>
+<h3>print mode: single-shot</h3>
+<p>print mode (159 lines) is single-shot: take a prompt, run it, and finish. In <code>json</code> mode, it converts every event into a single line of JSON through a direct subscription:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/print-mode.ts:103" title="เปิดไฟล์นี้ที่บรรทัด 103 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/print-mode.ts</span><span class="snip-lines">:103–108</span>
+    </a>
+    <span class="snip-cap">json mode subscribes and writes every event as a single line of JSON; text mode doesn't subscribe at all — it waits for the final result</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 102;"><code><span class="cl">unsubscribe?.();</span><span class="cl">unsubscribe = session.<span class="hljs-title function_">subscribe</span>(<span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {</span><span class="cl">	<span class="hljs-keyword">if</span> (mode === <span class="hljs-string">&quot;json&quot;</span>) {</span><span class="cl">		<span class="hljs-title function_">writeRawStdout</span>(<span class="hljs-string">`<span class="hljs-subst">${<span class="hljs-built_in">JSON</span>.stringify(event)}</span>\n`</span>);</span><span class="cl">	}</span><span class="cl">});</span></code></pre></div>
+</figure>
+<p>In <code>text</code> mode, it ignores every event along the way. It waits until the turn finishes, then pulls out the final assistant message and prints just the text (error/aborted cases are handled separately via the exit code) — a good fit for piping into something that just wants one short answer back.</p>
+<h3>rpc mode: headless JSON lines</h3>
+<p>rpc mode (792 lines) is headless, communicating in JSON over stdin/stdout. It reads newline-delimited commands, dispatches them through a switch, and — this is the important part — <strong>serializes every event into a single line of JSON</strong> through the same <code>output</code> helper:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/rpc/rpc-mode.ts:353" title="เปิดไฟล์นี้ที่บรรทัด 353 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/rpc/rpc-mode.ts</span><span class="snip-lines">:353–358</span>
+    </a>
+    <span class="snip-cap">rpc subscribes and pushes every event into output(), which writes it as a JSON line; request/response are correlated by id</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 352;"><code><span class="cl">unsubscribeBackpressure?.();</span><span class="cl">unsubscribe = session.<span class="hljs-title function_">subscribe</span>(<span class="hljs-function">(<span class="hljs-params">event</span>) =&gt;</span> {</span><span class="cl">	<span class="hljs-title function_">output</span>(event);</span><span class="cl">});</span><span class="cl">unsubscribeBackpressure = session.<span class="hljs-property">agent</span>.<span class="hljs-title function_">subscribe</span>(<span class="hljs-title function_">async</span> () =&gt; {</span><span class="cl">	<span class="hljs-keyword">await</span> <span class="hljs-title function_">waitForRawStdoutBackpressure</span>();</span></code></pre></div>
+</figure>
+<p>rpc is the door for embedding Pi inside other systems — an IDE, a GUI, a service — without a terminal anywhere in sight. We'll dig into this protocol in full, SDK included, in <a href="19-rpc-sdk.html">Chapter 19</a>.</p>
+<div class="note"><span class="note-t">Why the split between modes stays this clean</span>Because pi-ai's event stream carries a <code>partial</code> snapshot on every single event (see <a href="05-streaming.html">Chapter 5</a>), none of the three modes needs to accumulate deltas or assemble the message itself — print waits for the final event, rpc forwards every raw event as-is, interactive redraws the <code>partial</code> snapshot frame by frame. All three read from the same stream with no message-assembly logic bleeding into the renderer.</div>
+
+<p>print and rpc are simple enough to sum up in a single section. interactive — the only mode that consumes pi-tui — is complicated enough to earn a chapter of its own. Up next, we'll dig into how it turns that event stream into a moving picture on screen.</p>
+
+<nav class="chnav"><a class="prev" href="13-tui.html"><span class="dir">← Previous</span><span class="t">pi-tui and Differential Rendering</span></a><a class="next" href="15-interactive.html"><span class="dir">Next →</span><span class="t">Inside Interactive Mode</span></a></nav>
+</article></main>

@@ -1,0 +1,153 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 5 · Chapter 15</p>
+<h1>Inside Interactive Mode</h1>
+<p class="lead">Interactive is the one mode that consumes pi-tui — the place where the event stream turns into moving pixels on screen. This chapter follows its life cycle: from <code>run()</code>, which assembles the component tree and then loops on input, all the way to the heart of stream rendering: a single component that gets <em>created</em> once and then <em>mutated</em> on every delta until the answer is done</p>
+
+<h2>run(): the whole life cycle</h2>
+<p><code>InteractiveMode</code> is a big class (~5,700 lines), but its main structure boils down to a single method: <code>run()</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/interactive/interactive-mode.ts:772" title="เปิดไฟล์นี้ที่บรรทัด 772 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/interactive/interactive-mode.ts</span><span class="snip-lines">:772–845</span>
+    </a>
+    <span class="snip-cap">run(): initializes the component tree → checks version/updates asynchronously → replays initial messages → main loop while(true) awaiting getUserInput → session.prompt</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 771;"><code><span class="cl"><span class="hljs-keyword">async</span> <span class="hljs-title function_">run</span>(): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">void</span>&gt; {</span><span class="cl">	<span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">init</span>();</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Start version check asynchronously</span></span><span class="cl">	<span class="hljs-title function_">checkForNewPiVersion</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">version</span>).<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">newRelease</span>) =&gt;</span> {</span><span class="cl">		<span class="hljs-keyword">if</span> (newRelease) {</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showNewVersionNotification</span>(newRelease);</span><span class="cl">		}</span><span class="cl">	});</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Start package update check asynchronously</span></span><span class="cl">	<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">checkForPackageUpdates</span>().<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">updates</span>) =&gt;</span> {</span><span class="cl">		<span class="hljs-keyword">if</span> (updates.<span class="hljs-property">length</span> &gt; <span class="hljs-number">0</span>) {</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showPackageUpdateNotification</span>(updates);</span><span class="cl">		}</span><span class="cl">	});</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Check tmux keyboard setup asynchronously</span></span><span class="cl">	<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">checkTmuxKeyboardSetup</span>().<span class="hljs-title function_">then</span>(<span class="hljs-function">(<span class="hljs-params">warning</span>) =&gt;</span> {</span><span class="cl">		<span class="hljs-keyword">if</span> (warning) {</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showWarning</span>(warning);</span><span class="cl">		}</span><span class="cl">	});</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Show startup warnings</span></span><span class="cl">	<span class="hljs-keyword">const</span> { migratedProviders, modelFallbackMessage, initialMessage, initialImages, initialMessages } = <span class="hljs-variable language_">this</span>.<span class="hljs-property">options</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">if</span> (migratedProviders &amp;&amp; migratedProviders.<span class="hljs-property">length</span> &gt; <span class="hljs-number">0</span>) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showWarning</span>(<span class="hljs-string">`Migrated credentials to auth.json: <span class="hljs-subst">${migratedProviders.join(<span class="hljs-string">&quot;, &quot;</span>)}</span>`</span>);</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> modelsJsonError = <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-property">modelRegistry</span>.<span class="hljs-title function_">getError</span>();</span><span class="cl">	<span class="hljs-keyword">if</span> (modelsJsonError) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showError</span>(<span class="hljs-string">`models.json error: <span class="hljs-subst">${modelsJsonError}</span>`</span>);</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">if</span> (modelFallbackMessage) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showWarning</span>(modelFallbackMessage);</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-built_in">void</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">maybeWarnAboutAnthropicSubscriptionAuth</span>();</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Process initial messages</span></span><span class="cl">	<span class="hljs-keyword">if</span> (initialMessage) {</span><span class="cl">		<span class="hljs-keyword">try</span> {</span><span class="cl">			<span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-title function_">prompt</span>(initialMessage, { <span class="hljs-attr">images</span>: initialImages });</span><span class="cl">		} <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {</span><span class="cl">			<span class="hljs-keyword">const</span> errorMessage = error <span class="hljs-keyword">instanceof</span> <span class="hljs-title class_">Error</span> ? error.<span class="hljs-property">message</span> : <span class="hljs-string">&quot;Unknown error occurred&quot;</span>;</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showError</span>(errorMessage);</span><span class="cl">		}</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">if</span> (initialMessages) {</span><span class="cl">		<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> message <span class="hljs-keyword">of</span> initialMessages) {</span><span class="cl">			<span class="hljs-keyword">try</span> {</span><span class="cl">				<span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-title function_">prompt</span>(message);</span><span class="cl">			} <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {</span><span class="cl">				<span class="hljs-keyword">const</span> errorMessage = error <span class="hljs-keyword">instanceof</span> <span class="hljs-title class_">Error</span> ? error.<span class="hljs-property">message</span> : <span class="hljs-string">&quot;Unknown error occurred&quot;</span>;</span><span class="cl">				<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showError</span>(errorMessage);</span><span class="cl">			}</span><span class="cl">		}</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-comment">// Main interactive loop</span></span><span class="cl">	<span class="hljs-keyword">while</span> (<span class="hljs-literal">true</span>) {</span><span class="cl">		<span class="hljs-keyword">const</span> userInput = <span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">getUserInput</span>();</span><span class="cl">		<span class="hljs-keyword">try</span> {</span><span class="cl">			<span class="hljs-keyword">await</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">session</span>.<span class="hljs-title function_">prompt</span>(userInput);</span><span class="cl">		} <span class="hljs-keyword">catch</span> (<span class="hljs-attr">error</span>: <span class="hljs-built_in">unknown</span>) {</span><span class="cl">			<span class="hljs-keyword">const</span> errorMessage = error <span class="hljs-keyword">instanceof</span> <span class="hljs-title class_">Error</span> ? error.<span class="hljs-property">message</span> : <span class="hljs-string">&quot;Unknown error occurred&quot;</span>;</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">showError</span>(errorMessage);</span><span class="cl">		}</span><span class="cl">	}</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>The sequence: <code>init()</code> assembles the component tree (header → chat → editor → footer), wires up keybindings, starts the TUI, and binds it to the session. Next it fires off version/update checks asynchronously in the background, replays any initial messages if there are any, and then enters the <strong>main loop</strong>:</p>
+<pre><code>while (true) {
+  const userInput = await this.getUserInput();
+  await this.session.prompt(userInput);
+}
+</code></pre>
+<p>This loop looks "blocking" — it awaits <code>getUserInput()</code>, then awaits <code>session.prompt()</code>, one round at a time. That's an illusion, though. All this loop actually does is <strong>gate the pace of input</strong>. All the screen rendering happens <em>underneath</em> it, driven entirely by events — while <code>session.prompt()</code> sits there awaiting, events from the model keep flowing in, and it's the subscription (not the loop) that drives the drawing</p>
+<h2>streaming render: create once, mutate on every delta</h2>
+<p>The binding to the event stream happens through <code>subscribeToAgent()</code>, which feeds every event into <code>handleEvent()</code> — a large switch on <code>event.type</code>. The heart of stream rendering lies in the difference between two cases: <code>message_start</code> <strong>creates</strong> a new component, while <code>message_update</code> <strong>reuses the existing component</strong> and mutates it</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/interactive/interactive-mode.ts:2795" title="เปิดไฟล์นี้ที่บรรทัด 2795 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/interactive/interactive-mode.ts</span><span class="snip-lines">:2795–2816</span>
+    </a>
+    <span class="snip-cap">message_start: for role assistant, creates a new AssistantMessageComponent, addChild into chatContainer, keeps a ref on streamingComponent, then requestRender</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 2794;"><code><span class="cl"><span class="hljs-keyword">case</span> <span class="hljs-string">&quot;message_start&quot;</span>:</span><span class="cl">	<span class="hljs-keyword">if</span> (event.<span class="hljs-property">message</span>.<span class="hljs-property">role</span> === <span class="hljs-string">&quot;custom&quot;</span>) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">addMessageToChat</span>(event.<span class="hljs-property">message</span>);</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">ui</span>.<span class="hljs-title function_">requestRender</span>();</span><span class="cl">	} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (event.<span class="hljs-property">message</span>.<span class="hljs-property">role</span> === <span class="hljs-string">&quot;user&quot;</span>) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">addMessageToChat</span>(event.<span class="hljs-property">message</span>);</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">updatePendingMessagesDisplay</span>();</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">ui</span>.<span class="hljs-title function_">requestRender</span>();</span><span class="cl">	} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (event.<span class="hljs-property">message</span>.<span class="hljs-property">role</span> === <span class="hljs-string">&quot;assistant&quot;</span>) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingComponent</span> = <span class="hljs-keyword">new</span> <span class="hljs-title class_">AssistantMessageComponent</span>(</span><span class="cl">			<span class="hljs-literal">undefined</span>,</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-property">hideThinkingBlock</span>,</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">getMarkdownThemeWithSettings</span>(),</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-property">hiddenThinkingLabel</span>,</span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-property">outputPad</span>,</span><span class="cl">		);</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingMessage</span> = event.<span class="hljs-property">message</span>;</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">chatContainer</span>.<span class="hljs-title function_">addChild</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingComponent</span>);</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingComponent</span>.<span class="hljs-title function_">updateContent</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingMessage</span>);</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">ui</span>.<span class="hljs-title function_">requestRender</span>();</span><span class="cl">	}</span><span class="cl">	<span class="hljs-keyword">break</span>;</span></code></pre></div>
+</figure>
+<p>When <code>message_start</code> arrives for the assistant, it creates one <code>AssistantMessageComponent</code>, keeps a reference on <code>this.streamingComponent</code>, and addChild's it into the container. Every <code>message_update</code> that follows then <strong>does not create a new one</strong> — instead it grabs the existing component and calls <code>updateContent()</code> with the latest <code>partial</code> snapshot:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/modes/interactive/interactive-mode.ts:2818" title="เปิดไฟล์นี้ที่บรรทัด 2818 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/modes/interactive/interactive-mode.ts</span><span class="snip-lines">:2818–2822</span>
+    </a>
+    <span class="snip-cap">message_update: reuses the existing streamingComponent, calls updateContent(partial) so new tokens appear at the tail — mutate, not recreate</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 2817;"><code><span class="cl"><span class="hljs-keyword">case</span> <span class="hljs-string">&quot;message_update&quot;</span>:</span><span class="cl">	<span class="hljs-keyword">if</span> (<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingComponent</span> &amp;&amp; event.<span class="hljs-property">message</span>.<span class="hljs-property">role</span> === <span class="hljs-string">&quot;assistant&quot;</span>) {</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingMessage</span> = event.<span class="hljs-property">message</span>;</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingComponent</span>.<span class="hljs-title function_">updateContent</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">streamingMessage</span>);</span><span class="cl">&nbsp;</span></code></pre></div>
+</figure>
+<p>Because every case in the switch ends with <code>requestRender()</code> (coalesced at 16ms, as we saw in <a href="13-tui.html">Chapter 13</a>), the actual painting happens in tidy frames. And because the component that changes is the same one every time, the preceding lines stay identical — differential render compares frames and finds that only the <strong>tail that just grew longer</strong> is different, so it repaints just that part. New tokens stream out smoothly without redrawing the existing text. The following diagram lays out this mechanism:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: InteractiveStreaming Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 428.50 304.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 300)">
+<title>InteractiveStreaming</title>
+<!-- ev -->
+<g id="node1" class="node">
+<title>ev</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="116.5" y="-296" width="211" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="121" y="-279.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">AgentSessionEvent</text>
+<text text-anchor="start" x="121" y="-269" font-family="Noto Sans Thai" font-size="10.00">from session.subscribe → handleEvent</text>
+</g>
+<!-- start -->
+<g id="node2" class="node">
+<title>start</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="0" y="-204" width="220" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-189.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">message_start</text>
+<text text-anchor="start" x="4" y="-179" font-family="Noto Sans Thai" font-size="10.00">Creates AssistantMessageComponent</text>
+<text text-anchor="start" x="4" y="-169" font-family="Noto Sans Thai" font-size="10.00">addChild into chatContainer</text>
+</g>
+<!-- ev&#45;&gt;start -->
+<g id="edge1" class="edge">
+<title>ev&#45;&gt;start</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M200.9,-260C192.5,-253.19 182.77,-245.26 174,-238 162.77,-228.7 150.51,-218.4 139.76,-209.3"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="141.53,-207.14 133.62,-204.11 137.92,-211.41 141.53,-207.14"/>
+<text text-anchor="middle" x="225.5" y="-229.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">first time</text>
+</g>
+<!-- update -->
+<g id="node3" class="node">
+<title>update</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="249.5" y="-204" width="171" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="254" y="-189.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">message_update</text>
+<text text-anchor="start" x="254" y="-179" font-family="Noto Sans Thai" font-size="10.00">Reuses the existing component</text>
+<text text-anchor="start" x="254" y="-169" font-family="Noto Sans Thai" font-size="10.00">updateContent(partial) — mutate</text>
+</g>
+<!-- ev&#45;&gt;update -->
+<g id="edge2" class="edge">
+<title>ev&#45;&gt;update</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M249.59,-259.94C259.47,-253.45 270.5,-245.75 280,-238 290.46,-229.47 301.22,-219.27 310.42,-210.05"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="312.6,-211.82 316.22,-204.16 308.61,-207.9 312.6,-211.82"/>
+<text text-anchor="middle" x="340" y="-229.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">next delta</text>
+</g>
+<!-- req -->
+<g id="node4" class="node">
+<title>req</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="47.5" y="-117" width="349" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="52" y="-100.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">requestRender()</text>
+<text text-anchor="start" x="52" y="-90" font-family="Noto Sans Thai" font-size="10.00">Coalesced at 16ms · every case ends here</text>
+</g>
+<!-- start&#45;&gt;req -->
+<g id="edge3" class="edge">
+<title>start&#45;&gt;req</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M137.4,-161.94C153.98,-149.8 175.13,-134.32 192.14,-121.86"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="193.87,-124.07 198.67,-117.08 190.56,-119.55 193.87,-124.07"/>
+</g>
+<!-- update&#45;&gt;req -->
+<g id="edge4" class="edge">
+<title>update&#45;&gt;req</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M307.36,-161.94C290.63,-149.8 269.29,-134.32 252.13,-121.86"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="253.66,-119.51 245.54,-117.08 250.37,-124.05 253.66,-119.51"/>
+</g>
+<!-- diff -->
+<g id="node5" class="node">
+<title>diff</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="84" y="-36" width="276" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="88" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">differential render</text>
+<text text-anchor="start" x="88" y="-9" font-family="Noto Sans Thai" font-size="10.00">repaints only the newly grown tail</text>
+</g>
+<!-- req&#45;&gt;diff -->
+<g id="edge5" class="edge">
+<title>req&#45;&gt;diff</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M222,-80.86C222,-70.2 222,-56.29 222,-44.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="224.8,-44.11 222,-36.11 219.2,-44.11 224.8,-44.11"/>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 15.1</b> — message_start creates the component; message_update mutates the existing one; every case ends with a coalesced requestRender, then diff repaints only the tail</figcaption></figure>
+<div class="note"><span class="note-t">create-once, mutate-many</span>This pattern is the key to keeping streaming cheap and smooth. If Pi created a new component on every delta, the tree would bloat and the diff would see "the entire message changed" on every frame. But holding a single reference and mutating it keeps the identity of the existing lines stable — so the diff only sees the tokens that just arrived. The same trick applies to tool calls: <code>message_update</code> creates a <code>ToolExecutionComponent</code> the first time it sees a new tool id, then updates that same instance as results trickle in.</div>
+
+<h2>input, slash commands, and keybindings</h2>
+<p>The input side runs in parallel with the drawing. The editor emits an event via <code>onSubmit</code>, which routes slash commands (<code>/model</code>, <code>/compact</code>, …) and bash commands prefixed with <code>!</code> <strong>before</strong> anything falls through to <code>session.prompt()</code>. Keyboard shortcuts (say, opening the model selector) are wired through the editor overlay's <code>onAction</code>. The model picker itself, for instance, opens via <code>showSelector()</code>/<code>showModelSelector()</code>, which uses pi-tui's overlay mechanism to lay temporarily over the screen without disturbing the main component tree</p>
+<p>The overview, then: the main loop gates input, the subscription drives rendering, differential render keeps everything smooth — these three layers run independently of each other, yet together they add up to a seamless interactive experience. Everything that appears on screen traces back to a single source: the session's event stream</p>
+<p>When a turn ends, the session doesn't simply forget what happened — it writes every event to disk, so you can resume, branch, or fork it later. In the next chapter, we'll look at how <code>SessionManager</code> persists this state</p>
+
+<nav class="chnav"><a class="prev" href="14-cli-modes.html"><span class="dir">← Previous</span><span class="t">The coding-agent CLI and Its Modes</span></a><a class="next" href="16-session-manager.html"><span class="dir">Next →</span><span class="t">The Session Manager and Persistence</span></a></nav>
+</article></main>

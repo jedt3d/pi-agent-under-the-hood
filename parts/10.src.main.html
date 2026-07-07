@@ -1,0 +1,163 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 3 · บทที่ 10</p>
+<h1>Context management และ compaction</h1>
+<p class="lead">บทสนทนายาวขึ้นเรื่อย ๆ จนถึงจุดที่ context window ของโมเดลรับไม่ไหว Pi แก้ด้วย <strong>compaction</strong> — ยุบข้อความเก่าเหลือ summary หนึ่งก้อนแล้วเดินต่อ แต่จุดที่ออกแบบได้สวยที่สุดคือเส้นแบ่งความรับผิดชอบ: agent-core จัดหา <em>วิธี</em> บีบอัด (machinery) ส่วน coding-agent เป็นคนตัดสิน <em>เมื่อไร</em> (policy) เครื่องยนต์ไม่เคยบีบอัดเองโดยพลการ</p>
+
+<h2>machinery ไม่ใช่ policy</h2>
+<p>หลักการทั้งบทสรุปได้ในประโยคเดียว: <strong>agent-core เป็นเจ้าของกลไก แต่ไม่เป็นเจ้าของการตัดสินใจ</strong> ฟังก์ชัน <code>shouldCompact</code> เป็น <em>pure function</em> ที่ <strong>รับ <code>contextWindow</code> เข้ามาเป็น argument</strong> มันไม่เคยไปอ่านขนาด window ของโมเดลเอง ใครก็ตามที่เรียกมันต้องเป็นคนหาค่านั้นมาป้อน ในทางปฏิบัติ <code>coding-agent/src/core/agent-session.ts</code> คือฝ่ายที่อ่าน <code>model.contextWindow</code> เรียก <code>isContextOverflow</code> แล้วจึงเรียก <code>shouldCompact</code> (ที่ import มาจาก agent-core) เพื่อตัดสิน <em>เมื่อไร</em> — agent-core จัดหา <em>อย่างไร</em> ให้ แต่ไม่เคย auto-trigger</p>
+<div class="note"><span class="note-t">ทำไมต้องแยกแบบนี้</span>เพราะ agent-core เป็นเครื่องยนต์ที่เอาไปใช้ซ้ำได้ มันไม่ควรมีความเห็นว่า "context window เท่านี้ควรบีบอัดที่กี่เปอร์เซ็นต์" ผลิตภัณฑ์ต่างกันอาจตั้งเกณฑ์ต่างกัน หรือปิด compaction ไปเลยก็ได้ การทำให้ <code>shouldCompact</code> เป็น pure function ที่รับ window เป็น argument จึงย้ายนโยบายทั้งหมดออกไปอยู่นอกเครื่องยนต์ — และยังเชื่อมโยงกับข้อควรระวังเรื่อง build ที่ไม่เป็น hermetic ใน <a href="03-build-system.html">บทที่ 3</a> ที่ค่า context window ของโมเดลเปลี่ยนได้ตามวันที่ build</div>
+
+<h2>การตัดสินใจ: shouldCompact</h2>
+<p>ตัวตัดสินใจและค่า default อยู่ติดกันในไฟล์ <code>compaction.ts</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/agent/src/harness/compaction/compaction.ts:200" title="เปิดไฟล์นี้ที่บรรทัด 200 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/agent/src/harness/compaction/compaction.ts</span><span class="snip-lines">:200–203</span>
+    </a>
+    <span class="snip-cap">shouldCompact — pure fn: บีบอัดเมื่อ contextTokens > contextWindow − reserveTokens โดย contextWindow เป็น argument</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 199;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">shouldCompact</span>(<span class="hljs-params"><span class="hljs-attr">contextTokens</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">contextWindow</span>: <span class="hljs-built_in">number</span>, <span class="hljs-attr">settings</span>: <span class="hljs-title class_">CompactionSettings</span></span>): <span class="hljs-built_in">boolean</span> {</span><span class="cl">	<span class="hljs-keyword">if</span> (!settings.<span class="hljs-property">enabled</span>) <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;</span><span class="cl">	<span class="hljs-keyword">return</span> contextTokens &gt; contextWindow - settings.<span class="hljs-property">reserveTokens</span>;</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>ตรรกะเรียบง่ายมาก: ถ้า compaction ถูกปิดก็คืน <code>false</code> มิฉะนั้นคืนผลของ <code>contextTokens &gt; contextWindow - reserveTokens</code> ค่า <code>contextTokens</code> มาจากการประมาณที่ <strong>อิง usage จริงที่ provider รายงานเป็นหลัก</strong> (<code>estimateContextTokens</code>) ไม่ใช่การนับ char ล้วน ๆ ทำให้เกณฑ์แม่นกว่าการเดา ส่วนค่าคงที่มาจาก:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/agent/src/harness/compaction/compaction.ts:111" title="เปิดไฟล์นี้ที่บรรทัด 111 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/agent/src/harness/compaction/compaction.ts</span><span class="snip-lines">:111–115</span>
+    </a>
+    <span class="snip-cap">DEFAULT_COMPACTION_SETTINGS — reserveTokens 16384, keepRecentTokens 20000</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 110;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-attr">DEFAULT_COMPACTION_SETTINGS</span>: <span class="hljs-title class_">CompactionSettings</span> = {</span><span class="cl">	<span class="hljs-attr">enabled</span>: <span class="hljs-literal">true</span>,</span><span class="cl">	<span class="hljs-attr">reserveTokens</span>: <span class="hljs-number">16384</span>,</span><span class="cl">	<span class="hljs-attr">keepRecentTokens</span>: <span class="hljs-number">20000</span>,</span><span class="cl">};</span></code></pre></div>
+</figure>
+<p><code>reserveTokens</code> (16384) คือพื้นที่ที่กันไว้ไม่ให้เต็มพอดี — เผื่อคำตอบรอบถัดไปและ summary เอง ส่วน <code>keepRecentTokens</code> (20000) คือปริมาณข้อความล่าสุดที่จะ <em>เก็บไว้ไม่ยุบ</em> หลังบีบอัด</p>
+<h2>หาจุดตัด: ห้ามตัดกลาง turn</h2>
+<p>เมื่อตัดสินใจบีบอัดแล้ว คำถามคือตัดตรงไหน <code>findCutPoint</code> รับหน้าที่นี้ และกฎเหล็กคือ <strong>ห้ามตัดกลาง turn</strong> มันเดินย้อนจากข้อความล่าสุดสะสม token ขึ้นไปจนครบ <code>keepRecentTokens</code> แล้วจึง snap จุดตัดไปยัง <strong>ขอบ turn</strong> ที่ถูกต้อง (จุดที่เป็นข้อความ user หรือขอบ compaction เดิม) ถ้าจุดตัดตกลงกลาง turn ของ assistant + tool result ระบบจะตรวจพบ (<code>isSplitTurn</code>) และเลื่อนไปยังจุดเริ่ม turn แทน เหตุผลคือ ถ้าตัดคา tool call ที่ยังไม่มีผลลัพธ์ หรือคาผลลัพธ์ที่ไม่มี tool call ต้นทาง บทสนทนาที่ replay ออกมาจะพังทันที การรักษาความสมบูรณ์ของ turn จึงสำคัญกว่าการตัดให้ตรงเป๊ะตามจำนวน token</p>
+<h2>สร้าง summary แบบประหยัด</h2>
+<p>ข้อความเก่าที่จะถูกยุบต้องกลายเป็น summary หนึ่งก้อน <code>generateSummary</code> ทำงานนี้ด้วยการเรียกโมเดลแบบ <strong>ประหยัดที่สุดเท่าที่ทำได้</strong>: มันเรียกผ่าน <code>completeSimple</code> โดย <strong>ไม่แนบ tool ใด ๆ</strong> และ <strong>ปิด reasoning</strong> เว้นแต่ผู้เรียกจะสั่ง thinking level มาโดยเฉพาะ prompt สั่งให้โมเดลผลิต &quot;structured context checkpoint&quot; ตามฟอร์แมตตายตัว (Goal / Constraints / Progress / Key Decisions / Next Steps / Critical Context) เพื่อให้ LLM ตัวถัดไปหยิบไปทำงานต่อได้ทันที และมีทั้งโหมดสร้างใหม่กับโหมดอัปเดต summary เดิม (ต่อยอดเมื่อบีบอัดซ้ำ) <code>maxTokens</code> ถูกจำกัดไว้ที่ราว 80% ของ <code>reserveTokens</code> เพื่อไม่ให้ summary เองไปกินพื้นที่ที่กันไว้</p>
+<h2>เสียบ summary กลับเป็นข้อความ user</h2>
+<p>ผลของ compaction ถูกเก็บเป็น entry ชนิด <code>compaction</code> ในต้นไม้ (มี <code>summary</code> และ <code>firstKeptEntryId</code>) แล้วเมื่อ replay ตอนประกอบ context กลับ (ดู <code>buildSessionContext</code> ใน <a href="09-state-session.html">บทที่ 9</a>) summary จะถูกแปลงเป็น <strong>ข้อความบทบาท <code>user</code></strong> ไม่ใช่ system prompt และไม่ใช่ assistant ตอน <code>convertToLlm</code> บทบาทพิเศษ <code>compactionSummary</code> จะถูกลดรูปเป็น user message ธรรมดา (ห่อด้วย prefix/suffix บอกโมเดลว่านี่คือสรุปบทสนทนาก่อนหน้า) การเลือกใส่เป็น user message ทำให้มันเข้ากันได้กับทุก provider โดยไม่ต้องพึ่งฟีเจอร์เฉพาะเจ้า — สอดคล้องกับปรัชญา neutral format ทั้งหมดที่เราเห็นมา แผนภาพต่อไปนี้ร้อยเรียงทั้งกระบวนการ:</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: CompactionFlow Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 559.00 468.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 464)">
+<title>CompactionFlow</title>
+<!-- usage -->
+<g id="node1" class="node">
+<title>usage</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="67" y="-460" width="320" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="71" y="-443.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">estimateContextTokens</text>
+<text text-anchor="start" x="71" y="-433" font-family="Noto Sans Thai" font-size="10.00">อิง usage จริงจาก provider เป็นหลัก</text>
+</g>
+<!-- decide -->
+<g id="node2" class="node">
+<title>decide</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="227,-383 207,-363 227,-343 247,-363 227,-383"/>
+<text text-anchor="start" x="0" y="-406.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">shouldCompact?</text>
+<text text-anchor="start" x="0" y="-396" font-family="Noto Sans Thai" font-size="10.00">tokens &gt; contextWindow − reserveTokens</text>
+<text text-anchor="start" x="9.5" y="-386" font-family="Noto Sans Thai" font-size="10.00">(contextWindow เป็น argument)</text>
+</g>
+<!-- usage&#45;&gt;decide -->
+<g id="edge1" class="edge">
+<title>usage&#45;&gt;decide</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M227,-423.91C227,-414.31 227,-402.1 227,-391.21"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="229.8,-391.21 227,-383.21 224.2,-391.21 229.8,-391.21"/>
+</g>
+<!-- skip -->
+<g id="node3" class="node">
+<title>skip</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="6.5" y="-288" width="279" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="11" y="-271.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">ไม่ทำอะไร</text>
+<text text-anchor="start" x="11" y="-261" font-family="Noto Sans Thai" font-size="10.00">ยังพอ — ปล่อยลูปเดินต่อ</text>
+</g>
+<!-- decide&#45;&gt;skip -->
+<g id="edge2" class="edge">
+<title>decide&#45;&gt;skip</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M218.02,-351.91C205.74,-338.11 183.32,-312.93 166.75,-294.31"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="168.79,-292.39 161.38,-288.27 164.6,-296.11 168.79,-292.39"/>
+<text text-anchor="middle" x="210.5" y="-314.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ไม่</text>
+</g>
+<!-- cut -->
+<g id="node4" class="node">
+<title>cut</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="314.5" y="-291" width="171" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="319" y="-276.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">findCutPoint</text>
+<text text-anchor="start" x="319" y="-266" font-family="Noto Sans Thai" font-size="10.00">snap ไปขอบ turn ·</text>
+<text text-anchor="start" x="319" y="-256" font-family="Noto Sans Thai" font-size="10.00">ห้ามตัดกลาง turn</text>
+</g>
+<!-- decide&#45;&gt;cut -->
+<g id="edge3" class="edge">
+<title>decide&#45;&gt;cut</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M239.72,-355.31C263.5,-342.8 315.74,-315.32 354.14,-295.12"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="355.85,-297.39 361.62,-291.19 353.24,-292.43 355.85,-297.39"/>
+<text text-anchor="middle" x="342.5" y="-314.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ใช่</text>
+</g>
+<!-- summary -->
+<g id="node5" class="node">
+<title>summary</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="305.5" y="-208" width="189" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="310" y="-193.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">generateSummary</text>
+<text text-anchor="start" x="310" y="-183" font-family="Noto Sans Thai" font-size="10.00">completeSimple · ไม่มี tool ·</text>
+<text text-anchor="start" x="310" y="-173" font-family="Noto Sans Thai" font-size="10.00">reasoning off</text>
+</g>
+<!-- cut&#45;&gt;summary -->
+<g id="edge4" class="edge">
+<title>cut&#45;&gt;summary</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M400,-248.98C400,-239.14 400,-227.13 400,-216.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="402.8,-216.07 400,-208.07 397.2,-216.07 402.8,-216.07"/>
+</g>
+<!-- entry -->
+<g id="node6" class="node">
+<title>entry</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="327" y="-125" width="146" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="331" y="-110.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">compaction entry</text>
+<text text-anchor="start" x="331" y="-100" font-family="Noto Sans Thai" font-size="10.00">summary + firstKeptEntryId</text>
+<text text-anchor="start" x="331" y="-90" font-family="Noto Sans Thai" font-size="10.00">ต่อเข้า tree</text>
+</g>
+<!-- summary&#45;&gt;entry -->
+<g id="edge5" class="edge">
+<title>summary&#45;&gt;entry</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M400,-165.98C400,-156.14 400,-144.13 400,-133.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="402.8,-133.07 400,-125.07 397.2,-133.07 402.8,-133.07"/>
+</g>
+<!-- replay -->
+<g id="node7" class="node">
+<title>replay</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="249" y="-42" width="302" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="253" y="-27.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">buildSessionContext</text>
+<text text-anchor="start" x="253" y="-17" font-family="Noto Sans Thai" font-size="10.00">summary → user message +</text>
+<text text-anchor="start" x="253" y="-7" font-family="Noto Sans Thai" font-size="10.00">ข้อความที่เก็บไว้ล่าสุด</text>
+</g>
+<!-- entry&#45;&gt;replay -->
+<g id="edge6" class="edge">
+<title>entry&#45;&gt;replay</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M400,-82.98C400,-73.14 400,-61.13 400,-50.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="402.8,-50.07 400,-42.07 397.2,-50.07 402.8,-50.07"/>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 10.1</b> — เส้นทาง compaction — ประมาณ token → shouldCompact (ให้ contextWindow มา) → findCutPoint (ขอบ turn) → generateSummary (ประหยัด) → เสียบ summary กลับเป็น user message</figcaption></figure>
+<h2>สรุปภาค 3</h2>
+<p>ทั้งสามบทของภาคนี้เผยรูปแบบเดียวกันที่ agent-core ยึดถือ: <strong>เครื่องยนต์จัดหากลไก แต่ผลักการตัดสินใจออกไปให้ผู้ฝัง</strong> ลูปวนไปเรื่อยจนกว่า hook จะสั่งหยุด (ไม่มี max-steps ในตัว), session เป็น tree ที่แก้ไม่ได้โดยปล่อยให้ผู้ใช้ระดับบนกำหนดว่าจะเดินสาขาใด, และ compaction เป็น pure machinery ที่รอ policy จากภายนอกมาสั่งเมื่อไรจึงทำงาน การแยกแบบนี้เองที่ทำให้เครื่องยนต์เดียวรองรับผลิตภัณฑ์ที่ต่างกันได้</p>
+<p>เมื่อเข้าใจเครื่องยนต์แล้ว ภาคถัดไปเราจะดูสิ่งที่ทำให้เอเจนต์ <em>ลงมือทำ</em> ได้จริง — ระบบเครื่องมือ ตั้งแต่ schema ที่ type-safe ไปจนถึงการรันคำสั่งอย่างปลอดภัย ใน <a href="11-tools.html">บทที่ 11</a></p>
+
+<nav class="chnav"><a class="prev" href="09-state-session.html"><span class="dir">← ก่อนหน้า</span><span class="t">State, session และ storage</span></a><a class="next" href="11-tools.html"><span class="dir">ถัดไป →</span><span class="t">สถาปัตยกรรมเครื่องมือ</span></a></nav>
+</article></main>

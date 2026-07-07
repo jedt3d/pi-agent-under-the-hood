@@ -1,0 +1,127 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 4 · บทที่ 12</p>
+<h1>Permission model และ sandbox</h1>
+<p class="lead">เมื่อ agent เขียนโค้ดและรันมันได้จริง (อย่างที่เห็นใน <a href="11-tools.html">บทที่ 11</a>) คำถามเรื่องความปลอดภัยก็หลีกเลี่ยงไม่ได้ Pi ตอบคำถามนี้ด้วยจุดยืนที่ตรงไปตรงมาผิดจากเครื่องมือส่วนใหญ่: มัน <strong>ไม่มี sandbox ในตัวโดยเจตนา</strong> ไม่มี permission popup และเปิดสิทธิ์เต็มให้ agent ตั้งแต่แรก บทนี้อธิบายว่าทำไมการเลือกแบบนี้ถึงเป็นความซื่อสัตย์ ไม่ใช่ความประมาท และเส้นแบ่งที่แท้จริงระหว่าง "trust" กับ "isolation" อยู่ตรงไหน</p>
+
+<h2>honest minimalism: ทำไมถึงไม่มี sandbox</h2>
+<p>Pi ทำงานในฐานะ <strong>local agent ที่รันด้วยสิทธิ์ของผู้ใช้เอง</strong> มันเข้าถึง filesystem ได้เต็ม ไม่มีหน้าต่างถามอนุญาตก่อนรันคำสั่ง หรือที่ทีมเรียกว่า &quot;YOLO by default&quot; การตัดสินใจนี้ไม่ได้มาจากความมักง่าย แต่มาจากข้อสังเกตที่เอกสารความปลอดภัยของ Pi ระบุไว้ตรง ๆ ว่า <strong>&quot;sandbox แบบ in-process ที่ทำได้แค่บางส่วน จะถูกเข้าใจผิดง่ายว่าเป็นขอบเขตความปลอดภัย&quot;</strong></p>
+<p>เหตุผลเชิงตรรกะคือ: เมื่อ agent สามารถ <strong>เขียนโค้ดและสั่งรันมัน</strong> ได้ (ซึ่งเป็นงานหลักของ coding agent) guardrail ส่วนใหญ่ก็กลายเป็น &quot;security theater&quot; ไปโดยปริยาย — ถ้าห้าม agent ลบไฟล์ผ่านเครื่องมือ <code>bash</code> มันก็เขียนสคริปต์ Python สั้น ๆ ที่ลบไฟล์แล้วสั่งรันแทนได้ การมี permission popup ที่ป้องกันได้แค่ผิวเผินจึงให้ความรู้สึกปลอดภัยลวง ๆ ที่อันตรายกว่าการไม่มีเลย เพราะผู้ใช้จะไว้ใจมันเกินจริง</p>
+<div class="note"><span class="note-t">อ้างอิง dual-LLM ของ Simon Willison</span>ทีม Pi ชี้ไปที่งานของ Simon Willison เรื่องรูปแบบ dual-LLM — แนวคิดที่ยอมรับว่าเมื่อ LLM ประมวลผล input ที่ไม่น่าเชื่อถือแล้วมีสิทธิ์ลงมือ การกันความเสียหายด้วยตรรกะภายในตัว agent เองนั้นทำได้ยากมาก ทางออกที่ซื่อสัตย์กว่าคือ <em>ยอมรับ</em> ว่าตัว agent ไม่ใช่ขอบเขตความปลอดภัย แล้วผลักการ isolate จริงออกไปให้ชั้นที่ทำได้จริง</div>
+
+<h2>prompt injection: ความเสี่ยงที่ยอมรับ</h2>
+<p>ผลตามมาที่ตรงไปตรงมาคือ Pi ถือว่า <strong>prompt injection เป็นความเสี่ยงที่ยอมรับได้ของ local agent</strong> ถ้า agent อ่านไฟล์ README ที่มีคำสั่งซ่อนอยู่ หรือดึงหน้าเว็บที่พยายามสั่งให้มันทำสิ่งไม่พึงประสงค์ Pi ไม่มีกลไกวิเศษในตัวที่จะกันได้ทั้งหมด — และมันก็ไม่แสร้งว่ามี จุดยืนนี้ต่างจากการโฆษณาว่า &quot;ปลอดภัยจาก prompt injection&quot; ทั้งที่ป้องกันได้แค่บางกรณี Pi เลือกบอกความจริง: ความปลอดภัยที่แท้จริงต้องมาจากชั้นล่างกว่านั้น</p>
+<h2>Project Trust ควบคุมแค่ &quot;โหลดหรือไม่&quot; ไม่ใช่ &quot;ทำอะไรได้&quot;</h2>
+<p>จุดที่คนเข้าใจผิดบ่อยที่สุดคือกลไก <strong>Project Trust</strong> มันดูเผิน ๆ เหมือน permission system แต่จริง ๆ แล้วมันควบคุมแค่มิติเดียว: <strong>whether project-local resources จะถูกโหลด</strong> — นั่นคือ settings และ extension ที่อยู่ใน <code>.pi/</code> ของโปรเจกต์นั้น ๆ Project Trust <strong>ไม่ได้</strong> จำกัดว่า extension ที่โหลดแล้วทำอะไรได้บ้าง</p>
+<p>เมื่อ extension ถูกโหลด มันรัน <strong>in-process ด้วยสิทธิ์เต็ม</strong> — เข้าถึง filesystem ได้ทั้งหมด และเรียก <code>pi.exec</code> สั่งคำสั่งระบบได้ (extension คือ TS module ธรรมดา ไม่มีชั้นกักกันใด ๆ) กลไก trust จึงเป็นเพียงประตูขาเข้า: มันตัดสินว่าจะปล่อยโค้ดจากโปรเจกต์ที่ยังไม่ไว้ใจเข้ามารันหรือไม่ แต่ทันทีที่ปล่อยเข้ามาแล้ว โค้ดนั้นมีอำนาจเต็มทันที การตัดสินใจ trust ใช้กลไก first-return-wins: extension handler ตัวแรกที่ตอบ yes/no ชนะ ส่วนที่ตอบ &quot;undecided&quot; จะถูกข้ามไป</p>
+<div class="note"><span class="note-t">สองเรื่องที่ต้องไม่สับสน</span>Project Trust = gate ตอน <strong>LOAD</strong> (จะเอา resource เข้ามาไหม) ส่วน isolation จริง = gate ตอน <strong>RUNTIME</strong> (เมื่อรันแล้ว syscall ไหนถูกบล็อก) ทั้งสองเป็นคนละความรับผิดชอบ และ Pi ตั้งใจไม่ให้ตัวมันเองรับผิดชอบส่วนหลัง</div>
+
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: TrustVsIsolation Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 493.50 422.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 418)">
+<title>TrustVsIsolation</title>
+<!-- proj -->
+<g id="node1" class="node">
+<title>proj</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="124.5" y="-414" width="189" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="129" y="-397.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">project&#45;local resources</text>
+<text text-anchor="start" x="129" y="-387" font-family="Noto Sans Thai" font-size="10.00">.pi/extensions · settings</text>
+</g>
+<!-- trust -->
+<g id="node2" class="node">
+<title>trust</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="219,-322 199,-302 219,-282 239,-302 219,-322"/>
+<text text-anchor="start" x="0" y="-335.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Project Trust</text>
+<text text-anchor="start" x="0" y="-325" font-family="Noto Sans Thai" font-size="10.00">gate ตอน LOAD เท่านั้น</text>
+</g>
+<!-- proj&#45;&gt;trust -->
+<g id="edge1" class="edge">
+<title>proj&#45;&gt;trust</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-377.7C219,-364.34 219,-345.62 219,-330.26"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-330.13 219,-322.13 216.2,-330.13 221.8,-330.13"/>
+</g>
+<!-- skip -->
+<g id="node3" class="node">
+<title>skip</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="342.5" y="-414" width="143" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="347" y="-397.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">ไม่โหลด</text>
+<text text-anchor="start" x="347" y="-387" font-family="Noto Sans Thai" font-size="10.00">resource ถูกข้าม</text>
+</g>
+<!-- trust&#45;&gt;skip -->
+<g id="edge3" class="edge">
+<title>trust&#45;&gt;skip</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M232.14,-309.2C259.98,-322.34 325.96,-353.46 370.31,-374.39"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="369.35,-377.03 377.78,-377.91 371.74,-371.97 369.35,-377.03"/>
+<text text-anchor="middle" x="355" y="-347.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">untrusted</text>
+</g>
+<!-- run -->
+<g id="node4" class="node">
+<title>run</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="27" y="-226" width="384" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="31" y="-209.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">extension รันใน&#45;process</text>
+<text text-anchor="start" x="31" y="-199" font-family="Noto Sans Thai" font-size="10.00">สิทธิ์เต็ม · pi.exec · เข้าถึง FS ทั้งหมด</text>
+</g>
+<!-- trust&#45;&gt;run -->
+<g id="edge2" class="edge">
+<title>trust&#45;&gt;run</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-281.94C219,-268.21 219,-249.54 219,-234.53"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-234.18 219,-226.18 216.2,-234.18 221.8,-234.18"/>
+<text text-anchor="middle" x="273" y="-251.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">trusted → โหลด</text>
+</g>
+<!-- osgate -->
+<g id="node5" class="node">
+<title>osgate</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="147" y="-134" width="144" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="151" y="-119.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">OS / container</text>
+<text text-anchor="start" x="151" y="-109" font-family="Noto Sans Thai" font-size="10.00">gate ตอน RUNTIME</text>
+<text text-anchor="start" x="151" y="-99" font-family="Noto Sans Thai" font-size="10.00">Gondolin micro&#45;VM · Docker</text>
+</g>
+<!-- run&#45;&gt;osgate -->
+<g id="edge4" class="edge">
+<title>run&#45;&gt;osgate</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-189.94C219,-176.67 219,-157.96 219,-142.43"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-142.19 219,-134.19 216.2,-142.19 221.8,-142.19"/>
+<text text-anchor="middle" x="269.5" y="-159.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ทุก syscall / io</text>
+</g>
+<!-- world -->
+<g id="node6" class="node">
+<title>world</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="42.5" y="-36" width="353" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="47" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">เครื่อง / เครือข่ายจริง</text>
+<text text-anchor="start" x="47" y="-9" font-family="Noto Sans Thai" font-size="10.00">ขอบเขตความปลอดภัยที่แท้จริง</text>
+</g>
+<!-- osgate&#45;&gt;world -->
+<g id="edge5" class="edge">
+<title>osgate&#45;&gt;world</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-91.82C219,-77.89 219,-59.25 219,-44.32"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-44.02 219,-36.02 216.2,-44.02 221.8,-44.02"/>
+<text text-anchor="middle" x="340.5" y="-61.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ถูกจำกัดจริงตรงนี้</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 12.1</b> — Project Trust gate ตอนโหลด resource ส่วน OS/container gate ตอน runtime — สองเรื่องนี้แยกกันชัดเจน extension ที่โหลดแล้วมีสิทธิ์เต็มเสมอ</figcaption></figure>
+<h2>isolation จริง: ผลักไปให้ OS และ container</h2>
+<p>ถ้า Pi ไม่รับหน้าที่กักกัน แล้วใครรับ? คำตอบคือ <strong>ชั้นระบบปฏิบัติการและ container</strong> — ที่ซึ่งขอบเขตความปลอดภัยเป็นของจริงและบังคับได้ในระดับ kernel วิธีที่ Pi แนะนำสำหรับผู้ที่ต้องการ isolation คือรัน Pi ภายใน micro-VM อย่าง <strong>Gondolin</strong> หรือใน <strong>Docker container</strong> เมื่อ agent ทั้งตัววิ่งอยู่ในกล่องที่ถูกจำกัด filesystem, network และ syscall แล้ว ไม่ว่ามันจะถูก prompt injection ให้ทำอะไร ความเสียหายก็ถูกกักไว้ในกล่องนั้น</p>
+<p>นี่คือความสวยงามของการแยกความรับผิดชอบ: Pi ทำหน้าที่เป็น agent ที่โปร่งใสและปรับแต่งได้เต็มที่ (ตามปรัชญา &quot;make it yours&quot; ที่กล่าวถึงตลอดเล่ม) โดยไม่แบกภาระ sandbox ครึ่ง ๆ กลาง ๆ ที่หลอกให้อุ่นใจ ส่วนงาน isolation ที่ต้องการ kernel-level enforcement ก็มอบให้เครื่องมือที่ออกแบบมาเพื่อการนั้นโดยเฉพาะ ผลคือทั้งสองชั้นทำงานได้เต็มประสิทธิภาพในขอบเขตของตน แทนที่จะมีชั้นเดียวที่ทำได้ครึ่งเดียวทั้งสองเรื่อง</p>
+<div class="note"><span class="note-t">สรุปจุดยืน</span>Pi ไม่ได้ "ไม่ปลอดภัย" — มันแค่ <em>ซื่อสัตย์</em> เรื่องขอบเขตของตัวเอง: agent ที่รันด้วยสิทธิ์ผู้ใช้ไม่ใช่ security boundary การยอมรับข้อนี้อย่างเปิดเผยแล้วผลัก isolation ไปให้ OS/container คือการออกแบบที่ปลอดภัยกว่าการทำ sandbox ปลอมที่ผู้ใช้เข้าใจผิด</div>
+
+<p>Part IV ปิดที่นี่ — เราได้เห็นทั้งพลังของเครื่องมือและปรัชญาความปลอดภัยที่โอบรับพลังนั้นอย่างตรงไปตรงมา Part V จะพาไปสำรวจชั้นที่ผู้ใช้สัมผัสจริงทุกวัน นั่นคือ TUI ที่ Pi สร้างขึ้นเอง เริ่มที่ <a href="13-tui.html">บทที่ 13</a></p>
+
+<nav class="chnav"><a class="prev" href="11-tools.html"><span class="dir">← ก่อนหน้า</span><span class="t">สถาปัตยกรรมเครื่องมือ</span></a><a class="next" href="13-tui.html"><span class="dir">ถัดไป →</span><span class="t">pi-tui กับ differential rendering</span></a></nav>
+</article></main>

@@ -1,0 +1,127 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 4 · Chapter 12</p>
+<h1>The Permission Model and Sandboxing</h1>
+<p class="lead">Once an agent can actually write code and run it (as you saw in <a href="11-tools.html">Chapter 11</a>), the security question becomes unavoidable. Pi answers it with a stance that's blunt compared to most tools: it <strong>deliberately has no built-in sandbox</strong>. No permission popups, and the agent gets full privileges from the start. This chapter explains why that choice is honesty, not carelessness — and where the real line between "trust" and "isolation" actually sits.</p>
+
+<h2>Honest minimalism: why there's no sandbox</h2>
+<p>Pi runs as a <strong>local agent operating with your own user privileges</strong>. It has full filesystem access, with no dialog asking permission before running a command — what the team calls &quot;YOLO by default.&quot; That decision isn't laziness. It comes from an observation Pi's own security documentation states plainly: <strong>&quot;a partial in-process sandbox gets mistaken for a security boundary all too easily.&quot;</strong></p>
+<p>The logic runs like this: once an agent can <strong>write code and execute it</strong> (which is, after all, a coding agent's core job), most guardrails quietly become &quot;security theater.&quot; Block the agent from deleting files through the <code>bash</code> tool, and it just writes a short Python script that deletes the files and runs that instead. A permission popup that only blocks the surface-level path gives you a false sense of security — and that's more dangerous than having no popup at all, because you end up trusting it more than you should.</p>
+<div class="note"><span class="note-t">Simon Willison's dual-LLM reference</span>The Pi team points to Simon Willison's work on the dual-LLM pattern — the idea that once an LLM processes untrusted input and also holds the power to act, containing the damage through logic inside the agent itself is extremely hard. The more honest fix is to <em>accept</em> that the agent isn't a security boundary, and push the actual isolation out to a layer that can genuinely enforce it.</div>
+
+<h2>Prompt injection: an accepted risk</h2>
+<p>The direct consequence is that Pi treats <strong>prompt injection as an accepted risk of running a local agent</strong>. If the agent reads a README with a hidden instruction buried in it, or fetches a web page trying to talk it into doing something it shouldn't, Pi has no magic mechanism that catches all of it — and it doesn't pretend to. That stance is different from advertising &quot;protected against prompt injection&quot; while only covering some cases. Pi chooses to tell the truth instead: real security has to come from a layer underneath it.</p>
+<h2>Project Trust controls only &quot;whether to load,&quot; not &quot;what it can do&quot;</h2>
+<p>The most commonly misunderstood piece here is the <strong>Project Trust</strong> mechanism. At a glance it looks like a permission system, but it really only controls one dimension: <strong>whether project-local resources get loaded</strong> — that is, the settings and extensions living in a project's own <code>.pi/</code> directory. Project Trust does <strong>not</strong> limit what an extension can do once it's loaded.</p>
+<p>Once an extension is loaded, it runs <strong>in-process with full privileges</strong> — complete filesystem access, and it can call <code>pi.exec</code> to run system commands (an extension is just a plain TS module; there's no containment layer around it at all). The trust mechanism is really just a front door: it decides whether to let code from an untrusted project run in the first place, but the instant it's let in, that code has full authority. The trust decision itself uses a first-return-wins mechanism: the first extension handler to answer yes or no wins, and any handler that answers &quot;undecided&quot; gets skipped.</p>
+<div class="note"><span class="note-t">Two things not to conflate</span>Project Trust = a gate at <strong>LOAD</strong> time (do we bring the resource in at all). Real isolation = a gate at <strong>RUNTIME</strong> (once running, which syscalls get blocked). These are two separate responsibilities, and Pi deliberately does not take on the second one itself.</div>
+
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: TrustVsIsolation Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 493.50 422.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 418)">
+<title>TrustVsIsolation</title>
+<!-- proj -->
+<g id="node1" class="node">
+<title>proj</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="124.5" y="-414" width="189" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="129" y="-397.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">project&#45;local resources</text>
+<text text-anchor="start" x="129" y="-387" font-family="Noto Sans Thai" font-size="10.00">.pi/extensions · settings</text>
+</g>
+<!-- trust -->
+<g id="node2" class="node">
+<title>trust</title>
+<polygon fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" points="219,-322 199,-302 219,-282 239,-302 219,-322"/>
+<text text-anchor="start" x="0" y="-335.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Project Trust</text>
+<text text-anchor="start" x="0" y="-325" font-family="Noto Sans Thai" font-size="10.00">gate at LOAD only</text>
+</g>
+<!-- proj&#45;&gt;trust -->
+<g id="edge1" class="edge">
+<title>proj&#45;&gt;trust</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-377.7C219,-364.34 219,-345.62 219,-330.26"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-330.13 219,-322.13 216.2,-330.13 221.8,-330.13"/>
+</g>
+<!-- skip -->
+<g id="node3" class="node">
+<title>skip</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="342.5" y="-414" width="143" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="347" y="-397.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Not loaded</text>
+<text text-anchor="start" x="347" y="-387" font-family="Noto Sans Thai" font-size="10.00">resource skipped</text>
+</g>
+<!-- trust&#45;&gt;skip -->
+<g id="edge3" class="edge">
+<title>trust&#45;&gt;skip</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M232.14,-309.2C259.98,-322.34 325.96,-353.46 370.31,-374.39"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="369.35,-377.03 377.78,-377.91 371.74,-371.97 369.35,-377.03"/>
+<text text-anchor="middle" x="355" y="-347.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">untrusted</text>
+</g>
+<!-- run -->
+<g id="node4" class="node">
+<title>run</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="27" y="-226" width="384" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="31" y="-209.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">extension runs in&#45;process</text>
+<text text-anchor="start" x="31" y="-199" font-family="Noto Sans Thai" font-size="10.00">full privileges · pi.exec · full FS access</text>
+</g>
+<!-- trust&#45;&gt;run -->
+<g id="edge2" class="edge">
+<title>trust&#45;&gt;run</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-281.94C219,-268.21 219,-249.54 219,-234.53"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-234.18 219,-226.18 216.2,-234.18 221.8,-234.18"/>
+<text text-anchor="middle" x="273" y="-251.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">trusted → loaded</text>
+</g>
+<!-- osgate -->
+<g id="node5" class="node">
+<title>osgate</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="147" y="-134" width="144" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="151" y="-119.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">OS / container</text>
+<text text-anchor="start" x="151" y="-109" font-family="Noto Sans Thai" font-size="10.00">gate at RUNTIME</text>
+<text text-anchor="start" x="151" y="-99" font-family="Noto Sans Thai" font-size="10.00">Gondolin micro&#45;VM · Docker</text>
+</g>
+<!-- run&#45;&gt;osgate -->
+<g id="edge4" class="edge">
+<title>run&#45;&gt;osgate</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-189.94C219,-176.67 219,-157.96 219,-142.43"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-142.19 219,-134.19 216.2,-142.19 221.8,-142.19"/>
+<text text-anchor="middle" x="269.5" y="-159.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">every syscall / io</text>
+</g>
+<!-- world -->
+<g id="node6" class="node">
+<title>world</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="42.5" y="-36" width="353" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="47" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Real machine / network</text>
+<text text-anchor="start" x="47" y="-9" font-family="Noto Sans Thai" font-size="10.00">the actual security boundary</text>
+</g>
+<!-- osgate&#45;&gt;world -->
+<g id="edge5" class="edge">
+<title>osgate&#45;&gt;world</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M219,-91.82C219,-77.89 219,-59.25 219,-44.32"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="221.8,-44.02 219,-36.02 216.2,-44.02 221.8,-44.02"/>
+<text text-anchor="middle" x="340.5" y="-61.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">actually enforced here</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 12.1</b> — Project Trust gates resource loading, while the OS/container gates at runtime — the two are cleanly separated. Once an extension is loaded, it always has full privileges.</figcaption></figure>
+<h2>Real isolation: pushed down to the OS and containers</h2>
+<p>If Pi doesn't take on the job of containment, who does? The answer is the <strong>operating system and container layer</strong> — where the security boundary is real and enforced at the kernel level. For anyone who wants isolation, Pi's recommended approach is to run it inside a micro-VM like <strong>Gondolin</strong>, or inside a <strong>Docker container</strong>. Once the whole agent is running in a box with restricted filesystem, network, and syscalls, it doesn't matter what a prompt injection talks it into doing — the damage stays contained inside that box.</p>
+<p>That's the elegance of dividing responsibility this way: Pi acts as a transparent, fully customizable agent (in keeping with the &quot;make it yours&quot; philosophy that runs through this whole book), without carrying the weight of a half-built sandbox that only fakes reassurance. The isolation work that actually needs kernel-level enforcement gets handed to tools built specifically for that job. The result is that both layers operate at full effectiveness within their own scope, instead of one layer doing both jobs at half strength.</p>
+<div class="note"><span class="note-t">The bottom line</span>Pi isn't &quot;insecure&quot; — it's just <em>honest</em> about its own boundaries: an agent running with your user privileges is not a security boundary. Admitting that openly, and pushing isolation to the OS/container, is a safer design than building a fake sandbox that leads you to misplace your trust.</div>
+
+<p>That's where Part 4 closes — you've now seen both the power of the tools and a security philosophy that embraces that power honestly. Part 5 takes you into the layer you actually touch every day: the TUI Pi built from scratch, starting with <a href="13-tui.html">Chapter 13</a>.</p>
+
+<nav class="chnav"><a class="prev" href="11-tools.html"><span class="dir">← Previous</span><span class="t">The Tool Architecture</span></a><a class="next" href="13-tui.html"><span class="dir">Next →</span><span class="t">pi-tui and Differential Rendering</span></a></nav>
+</article></main>

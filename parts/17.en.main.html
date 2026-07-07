@@ -1,0 +1,383 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 6 · Chapter 17</p>
+<h1>Extensions — Hook Points and the Loader</h1>
+<p class="lead">If there's one chapter that explains why Pi is Pi, this is it. The project's slogan — <em>"There are many agent harnesses, but this one is yours."</em> — isn't true because Pi ships a pile of features. It's true because it lets you <strong>bolt your own TypeScript code onto that small core</strong>, through an extension system that hooks into nearly every point in the agent's lifecycle. This chapter opens Part VI by laying that mechanism out: what an extension is, how it gets loaded, and where exactly it fires its hooks.</p>
+
+<h2>An extension is a single function</h2>
+<p>A Pi extension isn't some elaborate plugin format. It's a TypeScript module that exports a single function as its default export — an <code>ExtensionFactory</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/extensions/types.ts:1432" title="เปิดไฟล์นี้ที่บรรทัด 1432 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/extensions/types.ts</span><span class="snip-lines">:1432–1433</span>
+    </a>
+    <span class="snip-cap">ExtensionFactory — a single-file module that takes pi and extends behavior (sync or async, either works)</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 1431;"><code><span class="cl"><span class="hljs-comment">/** Extension factory function type. Supports both sync and async initialization. */</span></span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">type</span> <span class="hljs-title class_">ExtensionFactory</span> = <span class="hljs-function">(<span class="hljs-params"><span class="hljs-attr">pi</span>: <span class="hljs-title class_">ExtensionAPI</span></span>) =&gt;</span> <span class="hljs-built_in">void</span> | <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-built_in">void</span>&gt;;</span></code></pre></div>
+</figure>
+<p>At load time, Pi creates a <code>pi</code> object (an <code>ExtensionAPI</code>) — <strong>one instance per extension</strong> — and calls <code>await factory(pi)</code>. Inside the factory, you call methods from two groups. The first is <strong>register</strong> — <code>pi.registerTool(...)</code>, <code>pi.registerCommand(...)</code>, <code>pi.registerShortcut(...)</code>, <code>pi.registerFlag(...)</code>, <code>pi.registerMessageRenderer(...)</code> — which write directly into that extension's own record. The second is <strong>subscribe</strong>, through <code>pi.on(event, handler)</code>, which binds a handler to a hook in the lifecycle.</p>
+<p>This is the heart of the <strong>"primitives, not features"</strong> philosophy the external-design brief lays out: Pi doesn't hand you sub-agents, plan mode, or a permission gate as ready-made features. It hands you <em>raw materials</em> — tools, commands, shortcuts, events, and the full TUI — and leaves you to assemble those features yourself. (Pi ships more than 50 example extensions to use as templates.)</p>
+<h2>Discovery and loading with jiti</h2>
+<p><code>discoverAndLoadExtensions</code> looks for extensions in three places, in order: (1) the current project's <code>&lt;cwd&gt;/.pi/extensions/</code>, (2) the global <code>&lt;agentDir&gt;/extensions/</code>, and (3) any path passed directly via <code>--extension</code>. Duplicate paths get filtered out with a <code>seen</code> set before the list is handed off to <code>loadExtensions</code>.</p>
+<p>Here's the interesting part: there's <strong>no prebuild step</strong>. Pi loads raw TypeScript files through <strong>jiti</strong>, which compiles them on the fly at runtime. Drop a <code>.ts</code> file into the extensions folder and it just works — no transpiling required on your end.</p>
+<div class="note"><span class="note-t">Trust is not a sandbox</span>Whether project-level resources (including extensions under <code>.pi/extensions/</code>) get loaded at all depends on <strong>Project Trust</strong> — but trust is only a gate deciding "should this load," not a wall limiting what an extension can do once it's loaded. We covered that distinction in <a href="12-security.html">Chapter 12</a>.</div>
+
+<h2>Two-phase runtime: register first, act later</h2>
+<p>Here's the problem the loader has to solve: while <code>factory(pi)</code> is still running, the session isn't fully assembled yet. So what happens if an extension calls <code>pi.sendMessage(...)</code> mid-load? Pi's answer is a <strong>two-phase</strong> architecture that starts with a runtime full of stubs that throw:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/extensions/loader.ts:159" title="เปิดไฟล์นี้ที่บรรทัด 159 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/extensions/loader.ts</span><span class="snip-lines">:159–193</span>
+    </a>
+    <span class="snip-cap">createExtensionRuntime — every action method is a throwing stub during load; registerTool works, while registerProvider gets queued</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 158;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">createExtensionRuntime</span>(<span class="hljs-params"></span>): <span class="hljs-title class_">ExtensionRuntime</span> {</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-title function_">notInitialized</span> = (<span class="hljs-params"></span>) =&gt; {</span><span class="cl">		<span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&quot;Extension runtime not initialized. Action methods cannot be called during extension loading.&quot;</span>);</span><span class="cl">	};</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-attr">state</span>: { staleMessage?: <span class="hljs-built_in">string</span> } = {};</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-title function_">assertActive</span> = (<span class="hljs-params"></span>) =&gt; {</span><span class="cl">		<span class="hljs-keyword">if</span> (state.<span class="hljs-property">staleMessage</span>) {</span><span class="cl">			<span class="hljs-keyword">throw</span> <span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(state.<span class="hljs-property">staleMessage</span>);</span><span class="cl">		}</span><span class="cl">	};</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-attr">runtime</span>: <span class="hljs-title class_">ExtensionRuntime</span> = {</span><span class="cl">		<span class="hljs-attr">sendMessage</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">sendUserMessage</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">appendEntry</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">setSessionName</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">getSessionName</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">setLabel</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">getActiveTools</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">getAllTools</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">setActiveTools</span>: notInitialized,</span><span class="cl">		<span class="hljs-comment">// registerTool() is valid during extension load; refresh is only needed post-bind.</span></span><span class="cl">		<span class="hljs-attr">refreshTools</span>: <span class="hljs-function">() =&gt;</span> {},</span><span class="cl">		<span class="hljs-attr">getCommands</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">setModel</span>: <span class="hljs-function">() =&gt;</span> <span class="hljs-title class_">Promise</span>.<span class="hljs-title function_">reject</span>(<span class="hljs-keyword">new</span> <span class="hljs-title class_">Error</span>(<span class="hljs-string">&quot;Extension runtime not initialized&quot;</span>)),</span><span class="cl">		<span class="hljs-attr">getThinkingLevel</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">setThinkingLevel</span>: notInitialized,</span><span class="cl">		<span class="hljs-attr">flagValues</span>: <span class="hljs-keyword">new</span> <span class="hljs-title class_">Map</span>(),</span><span class="cl">		<span class="hljs-attr">pendingProviderRegistrations</span>: [],</span><span class="cl">		assertActive,</span><span class="cl">		<span class="hljs-attr">invalidate</span>: <span class="hljs-function">(<span class="hljs-params">message</span>) =&gt;</span> {</span><span class="cl">			state.<span class="hljs-property">staleMessage</span> ??=</span><span class="cl">				message ??</span><span class="cl">				<span class="hljs-string">&quot;This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().&quot;</span>;</span><span class="cl">		},</span></code></pre></div>
+</figure>
+<p>This runtime is <strong>shared</strong> across every extension during the load phase, which is why extensions can <em>register</em> (registering just writes to a record — it never touches the runtime) but can't <em>act</em> — <code>sendMessage</code>, <code>setModel</code>, <code>getActiveTools</code> are all throwing stubs at this point.</p>
+<p>Once loading finishes, <code>ExtensionRunner.bindCore()</code> copies the real implementations over the stubs one by one, and <strong>flushes any queued provider registrations</strong> into the <code>ModelRegistry</code> (a <code>registerProvider</code> call made during load gets held in <code>pendingProviderRegistrations</code>, because the registry isn't ready yet). After this point, hooks fire for real, and both <code>pi.exec</code> and <code>sendMessage</code> work.</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: TwoPhaseRuntime Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 666.50 489.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 485)">
+<title>TwoPhaseRuntime</title>
+<!-- stubs -->
+<g id="node1" class="node">
+<title>stubs</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="57" y="-481" width="202" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="61" y="-464.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">createExtensionRuntime</text>
+<text text-anchor="start" x="61" y="-454" font-family="Noto Sans Thai" font-size="10.00">action methods = throwing stubs</text>
+</g>
+<!-- load -->
+<g id="node2" class="node">
+<title>load</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="59.5" y="-400" width="197" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="64" y="-385.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Phase 1 — Load</text>
+<text text-anchor="start" x="64" y="-375" font-family="Noto Sans Thai" font-size="10.00">await factory(pi) · register works</text>
+<text text-anchor="start" x="64" y="-365" font-family="Noto Sans Thai" font-size="10.00">register Tool/Command/Shortcut/on(...)</text>
+</g>
+<!-- stubs&#45;&gt;load -->
+<g id="edge1" class="edge">
+<title>stubs&#45;&gt;load</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M158,-444.61C158,-434.07 158,-420.37 158,-408.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="160.8,-408.26 158,-400.26 155.2,-408.26 160.8,-408.26"/>
+</g>
+<!-- queue -->
+<g id="node3" class="node">
+<title>queue</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="0" y="-302" width="268" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-287.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">queue</text>
+<text text-anchor="start" x="4" y="-277" font-family="Noto Sans Thai" font-size="10.00">registerProvider gets queued</text>
+<text text-anchor="start" x="4" y="-267" font-family="Noto Sans Thai" font-size="10.00">pendingProviderRegistrations</text>
+</g>
+<!-- load&#45;&gt;queue -->
+<g id="edge2" class="edge">
+<title>load&#45;&gt;queue</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M152.91,-357.64C149.45,-343.8 144.83,-325.31 141.02,-310.08"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="143.66,-309.08 139,-302 138.22,-310.44 143.66,-309.08"/>
+</g>
+<!-- bind -->
+<g id="node4" class="node">
+<title>bind</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="297.5" y="-299" width="361" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="302" y="-282.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">bindCore()</text>
+<text text-anchor="start" x="302" y="-272" font-family="Noto Sans Thai" font-size="10.00">copies real impls into the shared runtime</text>
+</g>
+<!-- load&#45;&gt;bind -->
+<g id="edge3" class="edge">
+<title>load&#45;&gt;bind</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M224.69,-357.99C280.12,-341.36 358.52,-317.84 413.37,-301.39"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="414.43,-303.99 421.29,-299.01 412.82,-298.63 414.43,-303.99"/>
+<text text-anchor="middle" x="382" y="-327.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">load complete</text>
+</g>
+<!-- flush -->
+<g id="node5" class="node">
+<title>flush</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="359" y="-215" width="238" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="363" y="-198.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">flush providers</text>
+<text text-anchor="start" x="363" y="-188" font-family="Noto Sans Thai" font-size="10.00">registerProvider queued → ModelRegistry</text>
+</g>
+<!-- bind&#45;&gt;flush -->
+<g id="edge4" class="edge">
+<title>bind&#45;&gt;flush</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M478,-262.61C478,-251.23 478,-236.16 478,-223.44"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="480.8,-223.08 478,-215.08 475.2,-223.08 480.8,-223.08"/>
+</g>
+<!-- active -->
+<g id="node6" class="node">
+<title>active</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="316" y="-134" width="324" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="320" y="-117.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">Phase 2 — Active</text>
+<text text-anchor="start" x="320" y="-107" font-family="Noto Sans Thai" font-size="10.00">hooks fire for real · pi.exec / sendMessage work</text>
+</g>
+<!-- flush&#45;&gt;active -->
+<g id="edge5" class="edge">
+<title>flush&#45;&gt;active</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M478,-178.86C478,-168.2 478,-154.29 478,-142.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="480.8,-142.11 478,-134.11 475.2,-142.11 480.8,-142.11"/>
+</g>
+<!-- stale -->
+<g id="node7" class="node">
+<title>stale</title>
+<rect fill="#fee2e2" stroke="#ef4444" stroke-width="1.2" x="315.5" y="-42" width="325" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="320" y="-27.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">invalidate()</text>
+<text text-anchor="start" x="320" y="-17" font-family="Noto Sans Thai" font-size="10.00">after newSession/fork/switch/reload</text>
+<text text-anchor="start" x="320" y="-7" font-family="Noto Sans Thai" font-size="10.00">captured pi/ctx become stale</text>
+</g>
+<!-- active&#45;&gt;stale -->
+<g id="edge6" class="edge">
+<title>active&#45;&gt;stale</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M478,-97.94C478,-84.67 478,-65.96 478,-50.43"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="480.8,-50.19 478,-42.19 475.2,-50.19 480.8,-50.19"/>
+<text text-anchor="middle" x="545.5" y="-67.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">session change</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 17.1</b> — The two-phase cycle of the extension runtime — load with register calls through throwing stubs → bindCore swaps in the real implementations and flushes queued providers → after a session change, any captured pi/ctx becomes stale</figcaption></figure>
+<p>Another mechanism that comes with the two-phase design is the <strong>staleness guard</strong>: after a session gets replaced (newSession/fork/switch) or reloaded, <code>invalidate()</code> marks any <code>pi</code>/<code>ctx</code> an extension happened to capture as stale, and throws immediately if it's used afterward. The rule that follows: <strong>an extension must never cache <code>pi</code>/<code>ctx</code> across a session boundary</strong> — move any post-session-change work into <code>withSession</code> and use the freshly passed-in ctx there.</p>
+<h2>The hook cycle: where you can hook in behavior</h2>
+<p>The real power of an extension lives in <code>pi.on(...)</code>, a long chain of overloads that lays out the entire lifecycle in one place:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/extensions/types.ts:1141" title="เปิดไฟล์นี้ที่บรรทัด 1141 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/extensions/types.ts</span><span class="snip-lines">:1141–1178</span>
+    </a>
+    <span class="snip-cap">ExtensionAPI.on(...) overloads — the full hook menu, from project_trust to tool_result and input</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 1140;"><code><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;project_trust&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ProjectTrustHandler</span>): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;resources_discover&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ResourcesDiscoverEvent</span>, <span class="hljs-title class_">ResourcesDiscoverResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_start&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionStartEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_info_changed&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionInfoChangedEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(</span><span class="cl">	<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_before_switch&quot;</span>,</span><span class="cl">	<span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionBeforeSwitchEvent</span>, <span class="hljs-title class_">SessionBeforeSwitchResult</span>&gt;,</span><span class="cl">): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_before_fork&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionBeforeForkEvent</span>, <span class="hljs-title class_">SessionBeforeForkResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(</span><span class="cl">	<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_before_compact&quot;</span>,</span><span class="cl">	<span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionBeforeCompactEvent</span>, <span class="hljs-title class_">SessionBeforeCompactResult</span>&gt;,</span><span class="cl">): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_compact&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionCompactEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_shutdown&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionShutdownEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_before_tree&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionBeforeTreeEvent</span>, <span class="hljs-title class_">SessionBeforeTreeResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;session_tree&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">SessionTreeEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;context&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ContextEvent</span>, <span class="hljs-title class_">ContextEventResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(</span><span class="cl">	<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;before_provider_request&quot;</span>,</span><span class="cl">	<span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">BeforeProviderRequestEvent</span>, <span class="hljs-title class_">BeforeProviderRequestEventResult</span>&gt;,</span><span class="cl">): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;after_provider_response&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">AfterProviderResponseEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;before_agent_start&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">BeforeAgentStartEvent</span>, <span class="hljs-title class_">BeforeAgentStartEventResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;agent_start&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">AgentStartEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;agent_end&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">AgentEndEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;turn_start&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">TurnStartEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;turn_end&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">TurnEndEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;message_start&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">MessageStartEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;message_update&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">MessageUpdateEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;message_end&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">MessageEndEvent</span>, <span class="hljs-title class_">MessageEndEventResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;tool_execution_start&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ToolExecutionStartEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;tool_execution_update&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ToolExecutionUpdateEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;tool_execution_end&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ToolExecutionEndEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;model_select&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ModelSelectEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;thinking_level_select&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ThinkingLevelSelectEvent</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;tool_call&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ToolCallEvent</span>, <span class="hljs-title class_">ToolCallEventResult</span>&gt;): <span class="hljs-built_in">void</span>;</span><span class="cl"><span class="hljs-title function_">on</span>(<span class="hljs-attr">event</span>: <span class="hljs-string">&quot;tool_result&quot;</span>, <span class="hljs-attr">handler</span>: <span class="hljs-title class_">ExtensionHandler</span>&lt;<span class="hljs-title class_">ToolResultEvent</span>, <span class="hljs-title class_">ToolResultEventResult</span>&gt;): <span class="hljs-built_in">void</span>;</span></code></pre></div>
+</figure>
+<p>In the order they fire across one agent run: <code>project_trust</code> (first-return-wins, decides whether to load the project's resources) → <code>session_start</code> / <code>resources_discover</code> → <code>input</code> (intercept or rewrite what the user typed) → <code>before_agent_start</code> (<strong>can rewrite the system prompt</strong>) → <code>context</code> (edit messages before every single call to the LLM) → <code>before_provider_request</code> / <code>after_provider_response</code> → <code>turn_start</code> → <code>tool_call</code> → <code>tool_execution_start/update/end</code> → <code>tool_result</code> → <code>message_start/update/end</code> → <code>turn_end</code> → <code>agent_end</code>. On top of that there are cross-cutting hooks: <code>session_before_compact</code>, <code>session_before_fork/switch/tree</code>, <code>model_select</code>, <code>thinking_level_select</code>, <code>user_bash</code>, <code>session_shutdown</code>.</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: ExtensionLifecycle Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 491.00 989.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 985)">
+<title>ExtensionLifecycle</title>
+<!-- trust -->
+<g id="node1" class="node">
+<title>trust</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="0" y="-981" width="386" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-964.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">project_trust</text>
+<text text-anchor="start" x="4" y="-954" font-family="Noto Sans Thai" font-size="10.00">first&#45;return&#45;wins · load the project's resources or not</text>
+</g>
+<!-- sstart -->
+<g id="node2" class="node">
+<title>sstart</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="85.5" y="-904" width="215" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="90" y="-887.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">session_start</text>
+<text text-anchor="start" x="90" y="-877" font-family="Noto Sans Thai" font-size="10.00">session ready · resources_discover</text>
+</g>
+<!-- trust&#45;&gt;sstart -->
+<g id="edge1" class="edge">
+<title>trust&#45;&gt;sstart</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-944.98C193,-935.36 193,-923.16 193,-912.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-912.21 193,-904.21 190.2,-912.21 195.8,-912.21"/>
+</g>
+<!-- input -->
+<g id="node3" class="node">
+<title>input</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="34" y="-827" width="318" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="38" y="-810.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">input</text>
+<text text-anchor="start" x="38" y="-800" font-family="Noto Sans Thai" font-size="10.00">intercept/edit what the user typed</text>
+</g>
+<!-- sstart&#45;&gt;input -->
+<g id="edge2" class="edge">
+<title>sstart&#45;&gt;input</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-867.98C193,-858.36 193,-846.16 193,-835.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-835.21 193,-827.21 190.2,-835.21 195.8,-835.21"/>
+</g>
+<!-- before -->
+<g id="node4" class="node">
+<title>before</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="91" y="-750" width="204" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="95" y="-733.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">before_agent_start</text>
+<text text-anchor="start" x="95" y="-723" font-family="Noto Sans Thai" font-size="10.00">can rewrite the system prompt</text>
+</g>
+<!-- input&#45;&gt;before -->
+<g id="edge3" class="edge">
+<title>input&#45;&gt;before</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-790.98C193,-781.36 193,-769.16 193,-758.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-758.21 193,-750.21 190.2,-758.21 195.8,-758.21"/>
+</g>
+<!-- ctx -->
+<g id="node5" class="node">
+<title>ctx</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="3" y="-673" width="380" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="7" y="-656.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">context</text>
+<text text-anchor="start" x="7" y="-646" font-family="Noto Sans Thai" font-size="10.00">edit messages before every LLM call</text>
+</g>
+<!-- before&#45;&gt;ctx -->
+<g id="edge4" class="edge">
+<title>before&#45;&gt;ctx</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-713.98C193,-704.36 193,-692.16 193,-681.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-681.21 193,-673.21 190.2,-681.21 195.8,-681.21"/>
+</g>
+<!-- prov -->
+<g id="node6" class="node">
+<title>prov</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="63.5" y="-596" width="259" height="46" rx="5" ry="5"/>
+<text text-anchor="start" x="68" y="-581.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">before_provider_request</text>
+<text text-anchor="start" x="68" y="-567.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">after_provider_response</text>
+<text text-anchor="start" x="68" y="-557" font-family="Noto Sans Thai" font-size="10.00">wraps the payload/response at the provider level</text>
+</g>
+<!-- ctx&#45;&gt;prov -->
+<g id="edge5" class="edge">
+<title>ctx&#45;&gt;prov</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-636.64C193,-627.19 193,-615.23 193,-604.3"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-604.2 193,-596.2 190.2,-604.2 195.8,-604.2"/>
+</g>
+<!-- turn -->
+<g id="node7" class="node">
+<title>turn</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="113.5" y="-509" width="159" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="118" y="-492.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">turn_start</text>
+<text text-anchor="start" x="118" y="-482" font-family="Noto Sans Thai" font-size="10.00">starts one turn</text>
+</g>
+<!-- prov&#45;&gt;turn -->
+<g id="edge6" class="edge">
+<title>prov&#45;&gt;turn</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-549.72C193,-539.67 193,-527.77 193,-517.38"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-517.09 193,-509.09 190.2,-517.09 195.8,-517.09"/>
+</g>
+<!-- tcall -->
+<g id="node8" class="node">
+<title>tcall</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="116.5" y="-432" width="153" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="121" y="-415.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">tool_call</text>
+<text text-anchor="start" x="121" y="-405" font-family="Noto Sans Thai" font-size="10.00">mutable input · can block</text>
+</g>
+<!-- turn&#45;&gt;tcall -->
+<g id="edge7" class="edge">
+<title>turn&#45;&gt;tcall</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-472.98C193,-463.36 193,-451.16 193,-440.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-440.21 193,-432.21 190.2,-440.21 195.8,-440.21"/>
+</g>
+<!-- tend -->
+<g id="node12" class="node">
+<title>tend</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="154" y="-113" width="78" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="158" y="-96.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">turn_end</text>
+<text text-anchor="start" x="158" y="-86" font-family="Noto Sans Thai" font-size="10.00">closes the turn</text>
+</g>
+<!-- turn&#45;&gt;tend -->
+<g id="edge13" class="edge">
+<title>turn&#45;&gt;tend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M226.31,-473C264.36,-451.45 324.49,-410.35 349,-355 385.38,-272.83 423.79,-226.73 371,-154 341.38,-113.19 282.28,-100.54 240.31,-96.91"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="240.35,-94.11 232.16,-96.3 239.93,-99.69 240.35,-94.11"/>
+<text text-anchor="middle" x="431.5" y="-290.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">loops across turns</text>
+</g>
+<!-- texec -->
+<g id="node9" class="node">
+<title>texec</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="52" y="-355" width="282" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="56" y="-338.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">tool_execution_start / update / end</text>
+<text text-anchor="start" x="56" y="-328" font-family="Noto Sans Thai" font-size="10.00">while the tool is running</text>
+</g>
+<!-- tcall&#45;&gt;texec -->
+<g id="edge8" class="edge">
+<title>tcall&#45;&gt;texec</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-395.98C193,-386.36 193,-374.16 193,-363.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-363.21 193,-355.21 190.2,-363.21 195.8,-363.21"/>
+</g>
+<!-- tresult -->
+<g id="node10" class="node">
+<title>tresult</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="89.5" y="-267" width="207" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="94" y="-250.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">tool_result</text>
+<text text-anchor="start" x="94" y="-240" font-family="Noto Sans Thai" font-size="10.00">rewrite content / details / isError</text>
+</g>
+<!-- texec&#45;&gt;tresult -->
+<g id="edge9" class="edge">
+<title>texec&#45;&gt;tresult</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-318.6C193,-306.16 193,-289.23 193,-275.3"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-275.08 193,-267.08 190.2,-275.08 195.8,-275.08"/>
+</g>
+<!-- msg -->
+<g id="node11" class="node">
+<title>msg</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="29.5" y="-190" width="327" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="34" y="-173.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">message_start / update / end</text>
+<text text-anchor="start" x="34" y="-163" font-family="Noto Sans Thai" font-size="10.00">model's reply streaming out piece by piece</text>
+</g>
+<!-- tresult&#45;&gt;msg -->
+<g id="edge10" class="edge">
+<title>tresult&#45;&gt;msg</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-230.98C193,-221.36 193,-209.16 193,-198.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-198.21 193,-190.21 190.2,-198.21 195.8,-198.21"/>
+</g>
+<!-- msg&#45;&gt;tend -->
+<g id="edge11" class="edge">
+<title>msg&#45;&gt;tend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-153.98C193,-144.36 193,-132.16 193,-121.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-121.21 193,-113.21 190.2,-121.21 195.8,-121.21"/>
+</g>
+<!-- aend -->
+<g id="node13" class="node">
+<title>aend</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="83.5" y="-36" width="219" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="88" y="-19.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">agent_end</text>
+<text text-anchor="start" x="88" y="-9" font-family="Noto Sans Thai" font-size="10.00">agent stops · waits for the next input</text>
+</g>
+<!-- tend&#45;&gt;aend -->
+<g id="edge12" class="edge">
+<title>tend&#45;&gt;aend</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M193,-76.98C193,-67.36 193,-55.16 193,-44.42"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.8,-44.21 193,-36.21 190.2,-44.21 195.8,-44.21"/>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 17.2</b> — The hook sequence across one agent run — running vertically from project_trust down to agent_end; the blue hooks are the ones where you can edit data (input, before_agent_start, context, tool_call, tool_result)</figcaption></figure>
+<p>Two hooks are especially powerful: <code>tool_call</code> and <code>tool_result</code>, because they don't just "listen" — they can <strong>edit and block</strong>. Take a look at <code>emitToolCall</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/extensions/runner.ts:862" title="เปิดไฟล์นี้ที่บรรทัด 862 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/extensions/runner.ts</span><span class="snip-lines">:862–882</span>
+    </a>
+    <span class="snip-cap">emitToolCall — loops through every extension's handlers; a returned result with block:true stops the tool call immediately. This is the primitive you'd use to build your own permission gate</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 861;"><code><span class="cl"><span class="hljs-keyword">async</span> <span class="hljs-title function_">emitToolCall</span>(<span class="hljs-attr">event</span>: <span class="hljs-title class_">ToolCallEvent</span>): <span class="hljs-title class_">Promise</span>&lt;<span class="hljs-title class_">ToolCallEventResult</span> | <span class="hljs-literal">undefined</span>&gt; {</span><span class="cl">	<span class="hljs-keyword">const</span> ctx = <span class="hljs-variable language_">this</span>.<span class="hljs-title function_">createContext</span>();</span><span class="cl">	<span class="hljs-keyword">let</span> <span class="hljs-attr">result</span>: <span class="hljs-title class_">ToolCallEventResult</span> | <span class="hljs-literal">undefined</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> ext <span class="hljs-keyword">of</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">extensions</span>) {</span><span class="cl">		<span class="hljs-keyword">const</span> handlers = ext.<span class="hljs-property">handlers</span>.<span class="hljs-title function_">get</span>(<span class="hljs-string">&quot;tool_call&quot;</span>);</span><span class="cl">		<span class="hljs-keyword">if</span> (!handlers || handlers.<span class="hljs-property">length</span> === <span class="hljs-number">0</span>) <span class="hljs-keyword">continue</span>;</span><span class="cl">&nbsp;</span><span class="cl">		<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> handler <span class="hljs-keyword">of</span> handlers) {</span><span class="cl">			<span class="hljs-keyword">const</span> handlerResult = <span class="hljs-keyword">await</span> <span class="hljs-title function_">handler</span>(event, ctx);</span><span class="cl">&nbsp;</span><span class="cl">			<span class="hljs-keyword">if</span> (handlerResult) {</span><span class="cl">				result = handlerResult <span class="hljs-keyword">as</span> <span class="hljs-title class_">ToolCallEventResult</span>;</span><span class="cl">				<span class="hljs-keyword">if</span> (result.<span class="hljs-property">block</span>) {</span><span class="cl">					<span class="hljs-keyword">return</span> result;</span><span class="cl">				}</span><span class="cl">			}</span><span class="cl">		}</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">return</span> result;</span></code></pre></div>
+</figure>
+<p>From just these two primitives, you can build a <strong>permission gate</strong> (block <code>bash rm -rf</code> through <code>tool_call</code>), build a secret-scrubbing filter over tool output (rewrite through <code>tool_result</code>), or build sub-agents (spawn through <code>pi.exec</code>) — every one of these a feature Pi <em>doesn't</em> hand you ready-made, but instead leaves you to assemble yourself.</p>
+<div class="note"><span class="note-t">No sandbox — powerful, and unrestrained</span>Extension code runs <strong>in-process, with your full user privileges</strong> (including <code>pi.exec</code>, which can run any shell command it wants). There's no sandbox holding it back. That's a deliberate design decision — Pi's view is that a partial in-process sandbox would get mistaken for a "security wall," when it isn't one. Real isolation is left to the OS or container level instead — building on <a href="12-security.html">Chapter 12</a>.</div>
+
+<p>With the hook loader and the two-phase runtime in hand, the next chapter turns to a different flavor of extensibility, one that requires <strong>no code at all</strong>: Skills, slash commands, and keybindings, all assembled from plain markdown files.</p>
+
+<nav class="chnav"><a class="prev" href="16-session-manager.html"><span class="dir">← Previous</span><span class="t">The Session Manager and Persistence</span></a><a class="next" href="18-skills.html"><span class="dir">Next →</span><span class="t">Skills, Slash Commands, Keybindings</span></a></nav>
+</article></main>

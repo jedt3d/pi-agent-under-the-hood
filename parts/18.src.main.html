@@ -1,0 +1,165 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">ภาค 6 · บทที่ 18</p>
+<h1>Skills, slash commands, keybindings</h1>
+<p class="lead">extension ใน <a href="17-extensions.html">บทที่ 17</a> คือ extensibility สำหรับคนที่พร้อมเขียนโค้ด TypeScript แต่ Pi ยังมี extensibility อีกชั้นที่เบากว่ามาก — <strong>Skill</strong> คือไฟล์ markdown ที่บอกโมเดลว่าจะทำงานเฉพาะทางอย่างไร โดยไม่กิน token จนกว่าจะถูกใช้จริง บทนี้เจาะกลไก <em>progressive disclosure</em> ที่ทำให้ Skill ถูกและขยายได้ พร้อมสำรวจ slash command และ keybinding ที่ประกอบวงจร customization ให้ครบ</p>
+
+<h2>Skill คือ markdown + frontmatter</h2>
+<p>โครงสร้างของ Skill เรียบง่ายจนน่าตกใจ — มันคือไฟล์ <code>SKILL.md</code> ที่มี YAML frontmatter อยู่หัวไฟล์ แล้วตามด้วยเนื้อ markdown:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/skills.ts:67" title="เปิดไฟล์นี้ที่บรรทัด 67 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/skills.ts</span><span class="snip-lines">:67–80</span>
+    </a>
+    <span class="snip-cap">SkillFrontmatter (name, description, disable-model-invocation) และ Skill ที่โหลดออกมาแล้ว</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 66;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">SkillFrontmatter</span> {</span><span class="cl">	name?: <span class="hljs-built_in">string</span>;</span><span class="cl">	description?: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-string">&quot;disable-model-invocation&quot;</span>?: <span class="hljs-built_in">boolean</span>;</span><span class="cl">	[<span class="hljs-attr">key</span>: <span class="hljs-built_in">string</span>]: <span class="hljs-built_in">unknown</span>;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">interface</span> <span class="hljs-title class_">Skill</span> {</span><span class="cl">	<span class="hljs-attr">name</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">description</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">filePath</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">baseDir</span>: <span class="hljs-built_in">string</span>;</span><span class="cl">	<span class="hljs-attr">sourceInfo</span>: <span class="hljs-title class_">SourceInfo</span>;</span><span class="cl">	<span class="hljs-attr">disableModelInvocation</span>: <span class="hljs-built_in">boolean</span>;</span></code></pre></div>
+</figure>
+<p><code>SkillFrontmatter</code> มีสามฟิลด์หลัก: <code>name</code>, <code>description</code>, และ <code>disable-model-invocation</code> (ตั้ง <code>true</code> เพื่อกันไม่ให้โมเดลเรียกเอง เหลือแค่เรียกตรงผ่าน <code>/skill:name</code>) <code>loadSkills</code> ค้นหา Skill จาก <code>&lt;agentDir&gt;/skills</code>, <code>&lt;cwd&gt;/.pi/skills</code> และพาธที่ระบุตรง ๆ — โครงสร้างแหล่งเดียวกับ extension คือ global + project + explicit</p>
+<h2>progressive disclosure: จ่ายเฉพาะที่ใช้</h2>
+<p>หัวใจของ Skill อยู่ที่ <code>formatSkillsForPrompt</code> และมันเผยปรัชญาการทำ context engineering ของ Pi ออกมาชัดที่สุด:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/skills.ts:335" title="เปิดไฟล์นี้ที่บรรทัด 335 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/skills.ts</span><span class="snip-lines">:335–361</span>
+    </a>
+    <span class="snip-cap">formatSkillsForPrompt — ฉีดเฉพาะ name + description + location เข้า prompt แล้วบอกโมเดลให้ read ไฟล์เอง; body ไม่เคยถูก inline</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 334;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">formatSkillsForPrompt</span>(<span class="hljs-params"><span class="hljs-attr">skills</span>: <span class="hljs-title class_">Skill</span>[]</span>): <span class="hljs-built_in">string</span> {</span><span class="cl">	<span class="hljs-keyword">const</span> visibleSkills = skills.<span class="hljs-title function_">filter</span>(<span class="hljs-function">(<span class="hljs-params">s</span>) =&gt;</span> !s.<span class="hljs-property">disableModelInvocation</span>);</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">if</span> (visibleSkills.<span class="hljs-property">length</span> === <span class="hljs-number">0</span>) {</span><span class="cl">		<span class="hljs-keyword">return</span> <span class="hljs-string">&quot;&quot;</span>;</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> lines = [</span><span class="cl">		<span class="hljs-string">&quot;\n\nThe following skills provide specialized instructions for specific tasks.&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;Use the read tool to load a skill&#x27;s file when the task matches its description.&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;&quot;</span>,</span><span class="cl">		<span class="hljs-string">&quot;&lt;available_skills&gt;&quot;</span>,</span><span class="cl">	];</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> skill <span class="hljs-keyword">of</span> visibleSkills) {</span><span class="cl">		lines.<span class="hljs-title function_">push</span>(<span class="hljs-string">&quot;  &lt;skill&gt;&quot;</span>);</span><span class="cl">		lines.<span class="hljs-title function_">push</span>(<span class="hljs-string">`    &lt;name&gt;<span class="hljs-subst">${escapeXml(skill.name)}</span>&lt;/name&gt;`</span>);</span><span class="cl">		lines.<span class="hljs-title function_">push</span>(<span class="hljs-string">`    &lt;description&gt;<span class="hljs-subst">${escapeXml(skill.description)}</span>&lt;/description&gt;`</span>);</span><span class="cl">		lines.<span class="hljs-title function_">push</span>(<span class="hljs-string">`    &lt;location&gt;<span class="hljs-subst">${escapeXml(skill.filePath)}</span>&lt;/location&gt;`</span>);</span><span class="cl">		lines.<span class="hljs-title function_">push</span>(<span class="hljs-string">&quot;  &lt;/skill&gt;&quot;</span>);</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	lines.<span class="hljs-title function_">push</span>(<span class="hljs-string">&quot;&lt;/available_skills&gt;&quot;</span>);</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">return</span> lines.<span class="hljs-title function_">join</span>(<span class="hljs-string">&quot;\n&quot;</span>);</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>สังเกตว่าสิ่งที่เข้าไปใน system prompt คือ <strong>name + description + location เท่านั้น</strong> ห่อด้วยแท็ก <code>&lt;available_skills&gt;</code> พร้อมคำสั่งบอกโมเดลว่า “ใช้ read tool โหลดไฟล์ skill เมื่องานตรงกับ description” — <strong>เนื้อของ Skill (body) ไม่เคยถูก inline เข้า prompt เลย</strong> โมเดลจะเห็นแค่รายชื่อสั้น ๆ ราคาถูกมาก แล้วตัดสินใจ <code>read</code> ไฟล์เต็มเองก็ต่อเมื่อเจองานที่ตรง</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: SkillDisclosure Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 712.00 478.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 474)">
+<title>SkillDisclosure</title>
+<!-- load -->
+<g id="node1" class="node">
+<title>load</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="114" y="-470" width="240" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="118" y="-455.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">loadSkills</text>
+<text text-anchor="start" x="118" y="-445" font-family="Noto Sans Thai" font-size="10.00">อ่าน frontmatter จาก SKILL.md</text>
+<text text-anchor="start" x="118" y="-435" font-family="Noto Sans Thai" font-size="10.00">(name · description · disable&#45;model&#45;invocation)</text>
+</g>
+<!-- fmt -->
+<g id="node2" class="node">
+<title>fmt</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="102.5" y="-383" width="263" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="107" y="-368.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">formatSkillsForPrompt</text>
+<text text-anchor="start" x="107" y="-358" font-family="Noto Sans Thai" font-size="10.00">ฉีดเฉพาะ name + description + location</text>
+<text text-anchor="start" x="107" y="-348" font-family="Noto Sans Thai" font-size="10.00">ใน &lt;available_skills&gt;</text>
+</g>
+<!-- load&#45;&gt;fmt -->
+<g id="edge1" class="edge">
+<title>load&#45;&gt;fmt</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M234,-427.86C234,-417.03 234,-403.5 234,-391.61"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="236.8,-391.29 234,-383.29 231.2,-391.29 236.8,-391.29"/>
+</g>
+<!-- prompt -->
+<g id="node3" class="node">
+<title>prompt</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="37" y="-296" width="394" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="41" y="-279.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">system prompt</text>
+<text text-anchor="start" x="41" y="-269" font-family="Noto Sans Thai" font-size="10.00">รายชื่อ skill ราคาถูกมาก · body ไม่ถูก inline</text>
+</g>
+<!-- fmt&#45;&gt;prompt -->
+<g id="edge2" class="edge">
+<title>fmt&#45;&gt;prompt</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M234,-340.73C234,-329.74 234,-316.05 234,-304.36"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="236.8,-304.26 234,-296.26 231.2,-304.26 236.8,-304.26"/>
+</g>
+<!-- match -->
+<g id="node4" class="node">
+<title>match</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="84" y="-215" width="300" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="88" y="-198.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">โมเดลเจองานตรง description</text>
+<text text-anchor="start" x="88" y="-188" font-family="Noto Sans Thai" font-size="10.00">ตัดสินใจเรียก read tool เอง</text>
+</g>
+<!-- prompt&#45;&gt;match -->
+<g id="edge3" class="edge">
+<title>prompt&#45;&gt;match</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M234,-259.86C234,-249.2 234,-235.29 234,-223.37"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="236.8,-223.11 234,-215.11 231.2,-223.11 236.8,-223.11"/>
+</g>
+<!-- body -->
+<g id="node6" class="node">
+<title>body</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="0" y="-42" width="468" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="4" y="-27.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">body เข้า context</text>
+<text text-anchor="start" x="4" y="-17" font-family="Noto Sans Thai" font-size="10.00">คำสั่งเต็มของ skill เข้าสู่หน้าต่างบริบท</text>
+<text text-anchor="start" x="4" y="-7" font-family="Noto Sans Thai" font-size="10.00">ก็ต่อเมื่อจำเป็น</text>
+</g>
+<!-- prompt&#45;&gt;body -->
+<g id="edge6" class="edge">
+<title>prompt&#45;&gt;body</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M321.91,-259.95C349.44,-250.73 377.87,-236.6 398,-215 420.15,-191.24 398.09,-169.86 419,-145 433.07,-128.27 451.51,-141.6 463,-123 471.41,-109.39 472.65,-99.77 463,-87 449.4,-69 405.74,-54.53 360.14,-43.85"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="360.64,-41.09 352.22,-42.04 359.39,-46.55 360.64,-41.09"/>
+<text text-anchor="middle" x="561.5" y="-148.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">ถ้าไม่ตรงงาน ไม่เข้าเลย</text>
+</g>
+<!-- read -->
+<g id="node5" class="node">
+<title>read</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="19.5" y="-123" width="429" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="24" y="-106.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">read(location)</text>
+<text text-anchor="start" x="24" y="-96" font-family="Noto Sans Thai" font-size="10.00">อ่านไฟล์ตอนที่ต้องใช้จริงเท่านั้น</text>
+</g>
+<!-- match&#45;&gt;read -->
+<g id="edge4" class="edge">
+<title>match&#45;&gt;read</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M234,-178.65C234,-165.32 234,-146.72 234,-131.68"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="236.8,-131.3 234,-123.3 231.2,-131.3 236.8,-131.3"/>
+</g>
+<!-- read&#45;&gt;body -->
+<g id="edge5" class="edge">
+<title>read&#45;&gt;body</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M234,-86.61C234,-76.07 234,-62.37 234,-50.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="236.8,-50.26 234,-42.26 231.2,-50.26 236.8,-50.26"/>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>รูปที่ 18.1</b> — progressive disclosure ของ Skill — prompt โชว์แค่ name+description+location → โมเดลเรียก read เมื่องานตรง → body เข้าสู่ context window ก็ต่อเมื่อจำเป็นเท่านั้น</figcaption></figure>
+<div class="note"><span class="note-t">ตรงข้ามกับ MCP ที่กิน token</span>บรีฟ external-design ชี้ว่า MCP server ยอดนิยมกิน context หนักมาก — Playwright MCP มี 21 tool ราว 13.7k token (≈ 6.8% ของ context), Chrome DevTools MCP 26 tool ราว 18k token (≈ 9%) — เพราะมันยัด schema ของทุก tool เข้า prompt ตั้งแต่แรก Skill กลับด้านนั้น: รายการทั้งหมดอาจกินแค่ไม่กี่ร้อย token และ body จะเข้ามาก็ต่อเมื่อถูกเรียก นี่คือเหตุผลที่ Mario Zechner เขียนบทความ “What if you don't need MCP at all?” — README ที่ agent อ่านตามต้องการ ถูกและขยายง่ายกว่า schema ที่ยัดมาตั้งแต่ต้น</div>
+
+<p>เมื่อโมเดลตัดสินใจใช้ Skill มันจะปล่อยบล็อก <code>&lt;skill …&gt;</code> ออกมาในคำตอบ และ <code>AgentSession</code> จะ parse บล็อกนั้นด้วย <code>parseSkillBlock</code> เพื่อโหลดเนื้อ Skill เข้าสู่บริบทของ turn ถัดไป — วงจรจึงครบ: prompt แนะนำ → โมเดลเลือก → Pi โหลดเนื้อเข้ามา</p>
+<h2>slash command: สามแหล่ง หนึ่งหน้าตา</h2>
+<p>slash command ใน Pi มาจากสามแหล่งที่ถูกรวมเป็นหน้าตาเดียว ผ่าน type <code>SlashCommandSource</code>:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/slash-commands.ts:18" title="เปิดไฟล์นี้ที่บรรทัด 18 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/slash-commands.ts</span><span class="snip-lines">:18–41</span>
+    </a>
+    <span class="snip-cap">BUILTIN_SLASH_COMMANDS — คำสั่งในตัวของ Pi ตั้งแต่ /model /compact /fork /tree ถึง /reload</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 17;"><code><span class="cl"><span class="hljs-keyword">export</span> <span class="hljs-keyword">const</span> <span class="hljs-attr">BUILTIN_SLASH_COMMANDS</span>: <span class="hljs-title class_">ReadonlyArray</span>&lt;<span class="hljs-title class_">BuiltinSlashCommand</span>&gt; = [</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;settings&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Open settings menu&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;model&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Select model (opens selector UI)&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;scoped-models&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Enable/disable models for Ctrl+P cycling&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;export&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Export session (HTML default, or specify path: .html/.jsonl)&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;import&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Import and resume a session from a JSONL file&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;share&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Share session as a secret GitHub gist&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;copy&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Copy last agent message to clipboard&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;name&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Set session display name&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;session&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Show session info and stats&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;changelog&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Show changelog entries&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;hotkeys&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Show all keyboard shortcuts&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;fork&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Create a new fork from a previous user message&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;clone&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Duplicate the current session at the current position&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;tree&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Navigate session tree (switch branches)&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;trust&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Save project trust decision for future sessions&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;login&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Configure provider authentication&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;logout&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Remove provider authentication&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;new&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Start a new session&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;compact&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Manually compact the session context&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;resume&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Resume a different session&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;reload&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">&quot;Reload keybindings, extensions, skills, prompts, and themes&quot;</span> },</span><span class="cl">	{ <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;quit&quot;</span>, <span class="hljs-attr">description</span>: <span class="hljs-string">`Quit <span class="hljs-subst">${APP_NAME}</span>`</span> },</span><span class="cl">];</span></code></pre></div>
+</figure>
+<p><code>SlashCommandSource = &quot;extension&quot; | &quot;prompt&quot; | &quot;skill&quot;</code> บอกว่าคำสั่งหนึ่ง ๆ มาจากไหน: extension ที่ <code>registerCommand</code>, ไฟล์ prompt template, หรือ Skill (ทุก Skill กลายเป็น <code>/skill:name</code> โดยอัตโนมัติ) นอกจากสามแหล่งนี้ยังมี <strong>builtin set</strong> ที่ Pi ให้มาในตัว — <code>BUILTIN_SLASH_COMMANDS</code> ครอบตั้งแต่ <code>/model</code> (เปิด selector เลือกโมเดล), <code>/compact</code> (บีบอัด context ด้วยมือ), <code>/fork</code> และ <code>/tree</code> (นำทาง session tree — ต่อยอดจาก <a href="16-session-manager.html">บทที่ 16</a>), <code>/resume</code>, <code>/reload</code> (โหลด keybinding/extension/skill/prompt/theme ใหม่ทั้งชุด), <code>/trust</code>, <code>/login</code> ไปจนถึง <code>/quit</code></p>
+<p>การ dispatch เกิดสองที่ที่ประสานกัน: <code>ExtensionRunner.resolveRegisteredCommands</code> รวบรวมคำสั่งจากทุกแหล่ง แล้ว <code>AgentSession._tryExecuteExtensionCommand</code> เป็นผู้ลงมือรันเมื่อผู้ใช้พิมพ์คำสั่งที่ตรง</p>
+<h2>keybinding: shortcut เป็น primitive</h2>
+<p>ชั้นสุดท้ายของ customization คือ <strong>keybinding</strong> extension ผูก shortcut ได้ผ่าน <code>pi.registerShortcut(...)</code> ในเฟสโหลด (เขียนลงเรคคอร์ดของ extension เช่นเดียวกับ tool และ command) และผู้ใช้ปรับ keybinding ผ่านไฟล์ตั้งค่าซึ่งโหลดใหม่ได้ด้วย <code>/reload</code> โดยไม่ต้องรีสตาร์ท — shortcut จึงเป็น primitive อีกตัวในชุดเดียวกับ tool/command/event ที่เราเห็นในบทที่แล้ว ไม่ใช่ระบบแยก</p>
+<div class="note"><span class="note-t">customization สามระดับ ปรัชญาเดียว</span>Skill (markdown), slash command (จากสามแหล่ง) และ keybinding ล้วนสะท้อนกติกาเดียวกับ extension: Pi ให้ <em>วัตถุดิบ</em> แล้วปล่อยให้เราประกอบ workflow ของเราเอง สิ่งที่ต่างคือ “ต้นทุนการเข้า” — Skill ไม่ต้องเขียนโค้ดเลย แค่เขียน markdown ให้ดี ก็ขยายความสามารถของ agent ได้แล้ว</div>
+
+<p>extension, Skill, slash command และ keybinding ครอบ extensibility ฝั่ง “คน + โมเดล” ครบแล้ว บทถัดไปเราจะดู extensibility ฝั่ง “เครื่องคุยกับเครื่อง” — <strong>RPC mode</strong> ที่เปลี่ยน Pi เป็น backend ให้ UI อื่น และ <strong>SDK</strong> ที่ให้เราฝัง agent loop ของ Pi ลงโปรแกรมเราเอง</p>
+
+<nav class="chnav"><a class="prev" href="17-extensions.html"><span class="dir">← ก่อนหน้า</span><span class="t">Extensions — hook points และ loader</span></a><a class="next" href="19-rpc-sdk.html"><span class="dir">ถัดไป →</span><span class="t">RPC mode และ SDK</span></a></nav>
+</article></main>

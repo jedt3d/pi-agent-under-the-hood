@@ -1,0 +1,145 @@
+<main class="wrap"><article class="prose">
+<p class="chapter-kicker">Part 5 · Chapter 16</p>
+<h1>The Session Manager and Persistence</h1>
+<p class="lead">The theory of the session tree — why a session is a tree rather than a flat log, and why branching never deletes anything — we already laid out in <a href="09-state-session.html">Chapter 9</a>, at the agent-core level. This chapter won't repeat that. Instead, it goes down into the actual <strong>implementation</strong> of <code>SessionManager</code> in coding-agent: an append-only JSONL file, a tree structure with a mutable leaf pointer, and disk writes deliberately deferred.</p>
+
+<h2>The File Format: Append-Only JSONL v3</h2>
+<p>A session is a single <strong>append-only JSONL</strong> file (<code>CURRENT_SESSION_VERSION = 3</code>). The first line is a header (<code>type: &quot;session&quot;</code>, id, timestamp, cwd), followed by one <code>SessionEntry</code> per line. The file's location encodes the cwd into the directory name, keeping sessions separated by project:</p>
+<ul>
+<li><strong>directory</strong>: <code>&lt;agentDir&gt;/sessions/--&lt;escaped-cwd&gt;--/</code>, where the cwd is escaped by replacing <code>/</code>, <code>\</code>, and <code>:</code> with <code>-</code>, then wrapped in <code>--…--</code></li>
+<li><strong>file</strong>: <code>${timestamp}_${id}.jsonl</code>, where id is a <strong>uuidv7</strong> (so it sorts chronologically on its own) and the timestamp has its <code>:</code>/<code>.</code> characters replaced with <code>-</code> to stay filename-safe</li>
+</ul>
+<p>Choosing uuidv7 means both the filename and each entry's id sort by time on their own, without needing a separate timestamp field — which matters once you're walking entry order through the tree</p>
+<h2>A Tree with a Mutable Leaf Pointer</h2>
+<p>All the entries in a session are <strong>not a linear log</strong> — they're linked into a tree through <code>parentId</code>. The manager keeps a <code>byId</code> index (id → entry) and a <code>leafId</code>: a <strong>mutable</strong> pointer marking the current position in the tree. A "branch" is the chain from root to leaf, and that's exactly what <code>getBranch()</code> returns:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/session-manager.ts:1155" title="เปิดไฟล์นี้ที่บรรทัด 1155 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/session-manager.ts</span><span class="snip-lines">:1155–1173</span>
+    </a>
+    <span class="snip-cap">getBranch: walks from leafId up through parentId to the root, then reverses — producing the root→leaf chain used as the context sent to the LLM</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 1154;"><code><span class="cl"><span class="hljs-title function_">getBranch</span>(fromId?: <span class="hljs-built_in">string</span>): <span class="hljs-title class_">SessionEntry</span>[] {</span><span class="cl">	<span class="hljs-keyword">const</span> <span class="hljs-attr">path</span>: <span class="hljs-title class_">SessionEntry</span>[] = [];</span><span class="cl">	<span class="hljs-keyword">const</span> startId = fromId ?? <span class="hljs-variable language_">this</span>.<span class="hljs-property">leafId</span>;</span><span class="cl">	<span class="hljs-keyword">let</span> current = startId ? <span class="hljs-variable language_">this</span>.<span class="hljs-property">byId</span>.<span class="hljs-title function_">get</span>(startId) : <span class="hljs-literal">undefined</span>;</span><span class="cl">	<span class="hljs-keyword">while</span> (current) {</span><span class="cl">		path.<span class="hljs-title function_">push</span>(current);</span><span class="cl">		current = current.<span class="hljs-property">parentId</span> ? <span class="hljs-variable language_">this</span>.<span class="hljs-property">byId</span>.<span class="hljs-title function_">get</span>(current.<span class="hljs-property">parentId</span>) : <span class="hljs-literal">undefined</span>;</span><span class="cl">	}</span><span class="cl">	path.<span class="hljs-title function_">reverse</span>();</span><span class="cl">	<span class="hljs-keyword">return</span> path;</span><span class="cl">}</span><span class="cl">&nbsp;</span><span class="cl"><span class="hljs-comment">/**</span></span><span class="cl"><span class="hljs-comment"> * Build the session context (what gets sent to the LLM).</span></span><span class="cl"><span class="hljs-comment"> * Uses tree traversal from current leaf.</span></span><span class="cl"><span class="hljs-comment"> */</span></span><span class="cl"><span class="hljs-title function_">buildSessionContext</span>(): <span class="hljs-title class_">SessionContext</span> {</span><span class="cl">	<span class="hljs-keyword">return</span> <span class="hljs-title function_">buildSessionContext</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-title function_">getEntries</span>(), <span class="hljs-variable language_">this</span>.<span class="hljs-property">leafId</span>, <span class="hljs-variable language_">this</span>.<span class="hljs-property">byId</span>);</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p><code>getBranch</code> is what gets fed to the LLM on every turn — just the current root→leaf chain, not the whole tree. <code>getTree()</code>, on the other hand, keeps <strong>every sibling branch</strong> intact, because branching in Pi <strong>never deletes anything</strong>: <code>branch()</code> simply moves <code>leafId</code> to point at an existing entry somewhere in the middle of the tree, and whatever new entries follow become a new branch running parallel to the old one, which is still there. <code>resetLeaf()</code> sets the leaf to null to start a fresh root (used when you edit the very first message of a conversation)</p>
+<figure class="diagram">
+  <div class="figure-frame">
+    <div class="toolbar">
+      <button class="tool" data-act="zoomin"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom in</button>
+      <button class="tool" data-act="zoomout"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.6" y2="16.6"/><line x1="8" y1="11" x2="14" y2="11"/></svg>Zoom out</button>
+      <button class="tool" data-act="fit"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>Fit</button>
+      <button class="tool" data-act="reset"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>1:1</button>
+      <span class="hint" data-role="zoomlabel">100%</span>
+      <span class="spacer"></span>
+      <button class="tool cmt-btn" data-comment-block title="คอมเมนต์ทั้งไดอะแกรม"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+    </div>
+    <div class="stage"><div class="canvas">
+
+<!-- Generated by graphviz version 2.43.0 (0)
+ -->
+<!-- Title: SessionBranching Pages: 1 -->
+<svg preserveAspectRatio="xMidYMid meet"
+ viewBox="0.00 0.00 391.00 365.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 361)">
+<title>SessionBranching</title>
+<!-- root -->
+<g id="node1" class="node">
+<title>root</title>
+<rect fill="#fef3c7" stroke="#334155" stroke-width="1.2" stroke-opacity="0.133333" x="201" y="-357" width="81" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="205.5" y="-340.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">root</text>
+<text text-anchor="start" x="205.5" y="-330" font-family="Noto Sans Thai" font-size="10.00">parentId = null</text>
+</g>
+<!-- a1 -->
+<g id="node2" class="node">
+<title>a1</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="204" y="-288" width="75" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="208.5" y="-266.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">entry A1</text>
+</g>
+<!-- root&#45;&gt;a1 -->
+<g id="edge1" class="edge">
+<title>root&#45;&gt;a1</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M241.5,-320.75C241.5,-313.38 241.5,-304.63 241.5,-296.54"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="244.3,-296.43 241.5,-288.43 238.7,-296.43 244.3,-296.43"/>
+</g>
+<!-- a2 -->
+<g id="node3" class="node">
+<title>a2</title>
+<rect fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2" x="137" y="-205" width="75" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="141.5" y="-183.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">entry A2</text>
+</g>
+<!-- a1&#45;&gt;a2 -->
+<g id="edge2" class="edge">
+<title>a1&#45;&gt;a2</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M227.29,-251.82C217.61,-240.12 204.66,-224.47 194.02,-211.6"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="195.95,-209.53 188.69,-205.15 191.63,-213.1 195.95,-209.53"/>
+</g>
+<!-- b1 -->
+<g id="node5" class="node">
+<title>b1</title>
+<rect fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" x="234" y="-208" width="149" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="238.5" y="-193.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">entry B1</text>
+<text text-anchor="start" x="238.5" y="-183" font-family="Noto Sans Thai" font-size="10.00">sibling branch</text>
+<text text-anchor="start" x="238.5" y="-173" font-family="Noto Sans Thai" font-size="10.00">not deleted</text>
+</g>
+<!-- a1&#45;&gt;b1 -->
+<g id="edge4" class="edge">
+<title>a1&#45;&gt;b1</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M255.71,-251.82C264.74,-240.91 276.6,-226.56 286.79,-214.24"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="289.01,-215.96 291.95,-208.01 284.69,-212.39 289.01,-215.96"/>
+<text text-anchor="middle" x="300" y="-227.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">branch()</text>
+</g>
+<!-- a3 -->
+<g id="node4" class="node">
+<title>a3</title>
+<rect fill="#dcfce7" stroke="#22c55e" stroke-width="1.2" x="0" y="-122" width="349" height="36" rx="5" ry="5"/>
+<text text-anchor="start" x="4.5" y="-105.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">entry A3 = leafId</text>
+<text text-anchor="start" x="4.5" y="-95" font-family="Noto Sans Thai" font-size="10.00">current position · mutable</text>
+</g>
+<!-- a2&#45;&gt;a3 -->
+<g id="edge3" class="edge">
+<title>a2&#45;&gt;a3</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" d="M174.5,-168.82C174.5,-157.65 174.5,-142.9 174.5,-130.38"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="177.3,-130.15 174.5,-122.15 171.7,-130.15 177.3,-130.15"/>
+<text text-anchor="middle" x="258" y="-141.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">getBranch walks root→leaf</text>
+</g>
+<!-- fork -->
+<g id="node6" class="node">
+<title>fork</title>
+<rect fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.2" x="106.5" y="-42" width="136" height="42" rx="5" ry="5"/>
+<text text-anchor="start" x="110.5" y="-27.8" font-family="Noto Sans Thai" font-weight="bold" font-size="14.00">fork</text>
+<text text-anchor="start" x="110.5" y="-17" font-family="Noto Sans Thai" font-size="10.00">copies root→leaf</text>
+<text text-anchor="start" x="110.5" y="-7" font-family="Noto Sans Thai" font-size="10.00">to a new file</text>
+</g>
+<!-- a3&#45;&gt;fork -->
+<g id="edge5" class="edge">
+<title>a3&#45;&gt;fork</title>
+<path fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="5,2" d="M174.5,-85.82C174.5,-75.51 174.5,-62.13 174.5,-50.29"/>
+<polygon fill="#64748b" stroke="#64748b" stroke-width="1.2" points="177.3,-50.01 174.5,-42.01 171.7,-50.01 177.3,-50.01"/>
+<text text-anchor="middle" x="199" y="-61.2" font-family="Noto Sans Thai" font-size="11.00" fill="#64748b">forkFrom</text>
+</g>
+</g>
+</svg>
+</div></div>
+  </div><figcaption class="figcap"><b>Figure 16.1</b> — Entry tree linked by parentId, with leafId pointing at the current position; branch() moves the leaf without deleting sibling branches; fork copies the root→leaf branch to a new file</figcaption></figure>
+<h2>Deferred Disk Writes: No Empty Files Left Behind</h2>
+<p>A nicely thought-out implementation detail: <strong>persistence is deferred until the first assistant message arrives</strong>. The manager doesn't rush to create a file the moment you type your first sentence — it buffers entries in memory first:</p>
+<figure class="snippet">
+  <figcaption class="snip-head">
+    <a class="snip-loc" href="vscode://file/Users/worajedt/Pi%20Coding%20Agent/Pi/packages/coding-agent/src/core/session-manager.ts:912" title="เปิดไฟล์นี้ที่บรรทัด 912 ใน VS Code">
+      <svg class="snip-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      <span class="snip-path">packages/coding-agent/src/core/session-manager.ts</span><span class="snip-lines">:912–939</span>
+    </a>
+    <span class="snip-cap">_persist: if there's no assistant entry yet, just buffer it; once the first assistant entry arrives, openSync with "wx" creates the file, dumps every buffered fileEntries entry, then appendFileSync takes over one line at a time</span>
+    <button class="snip-cmt" data-comment-block title="คอมเมนต์โค้ดทั้งบล็อก (หรือไฮไลต์บรรทัดเพื่อคอมเมนต์เฉพาะจุด)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.8 8.8 0 0 1-4-.9L3 20l1-3.9a8.4 8.4 0 1 1 17-4.6z"/></svg>Comment</button>
+  </figcaption>
+  <div class="snip-body"><pre class="code lang-typescript" style="counter-reset: ln 911;"><code><span class="cl"><span class="hljs-title function_">_persist</span>(<span class="hljs-attr">entry</span>: <span class="hljs-title class_">SessionEntry</span>): <span class="hljs-built_in">void</span> {</span><span class="cl">	<span class="hljs-keyword">if</span> (!<span class="hljs-variable language_">this</span>.<span class="hljs-property">persist</span> || !<span class="hljs-variable language_">this</span>.<span class="hljs-property">sessionFile</span>) <span class="hljs-keyword">return</span>;</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">const</span> hasAssistant = <span class="hljs-variable language_">this</span>.<span class="hljs-property">fileEntries</span>.<span class="hljs-title function_">some</span>(<span class="hljs-function">(<span class="hljs-params">e</span>) =&gt;</span> e.<span class="hljs-property">type</span> === <span class="hljs-string">&quot;message&quot;</span> &amp;&amp; e.<span class="hljs-property">message</span>.<span class="hljs-property">role</span> === <span class="hljs-string">&quot;assistant&quot;</span>);</span><span class="cl">	<span class="hljs-keyword">if</span> (!hasAssistant) {</span><span class="cl">		<span class="hljs-keyword">if</span> (<span class="hljs-variable language_">this</span>.<span class="hljs-property">flushed</span>) {</span><span class="cl">			<span class="hljs-title function_">appendFileSync</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">sessionFile</span>, <span class="hljs-string">`<span class="hljs-subst">${<span class="hljs-built_in">JSON</span>.stringify(entry)}</span>\n`</span>);</span><span class="cl">		} <span class="hljs-keyword">else</span> {</span><span class="cl">			<span class="hljs-comment">// Mark as not flushed so when assistant arrives, all entries get written</span></span><span class="cl">			<span class="hljs-variable language_">this</span>.<span class="hljs-property">flushed</span> = <span class="hljs-literal">false</span>;</span><span class="cl">		}</span><span class="cl">		<span class="hljs-keyword">return</span>;</span><span class="cl">	}</span><span class="cl">&nbsp;</span><span class="cl">	<span class="hljs-keyword">if</span> (!<span class="hljs-variable language_">this</span>.<span class="hljs-property">flushed</span>) {</span><span class="cl">		<span class="hljs-keyword">const</span> fd = <span class="hljs-title function_">openSync</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">sessionFile</span>, <span class="hljs-string">&quot;wx&quot;</span>);</span><span class="cl">		<span class="hljs-keyword">try</span> {</span><span class="cl">			<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> e <span class="hljs-keyword">of</span> <span class="hljs-variable language_">this</span>.<span class="hljs-property">fileEntries</span>) {</span><span class="cl">				<span class="hljs-title function_">writeFileSync</span>(fd, <span class="hljs-string">`<span class="hljs-subst">${<span class="hljs-built_in">JSON</span>.stringify(e)}</span>\n`</span>);</span><span class="cl">			}</span><span class="cl">		} <span class="hljs-keyword">finally</span> {</span><span class="cl">			<span class="hljs-title function_">closeSync</span>(fd);</span><span class="cl">		}</span><span class="cl">		<span class="hljs-variable language_">this</span>.<span class="hljs-property">flushed</span> = <span class="hljs-literal">true</span>;</span><span class="cl">	} <span class="hljs-keyword">else</span> {</span><span class="cl">		<span class="hljs-title function_">appendFileSync</span>(<span class="hljs-variable language_">this</span>.<span class="hljs-property">sessionFile</span>, <span class="hljs-string">`<span class="hljs-subst">${<span class="hljs-built_in">JSON</span>.stringify(entry)}</span>\n`</span>);</span><span class="cl">	}</span><span class="cl">}</span></code></pre></div>
+</figure>
+<p>The logic: as long as there's no entry with <code>role === &quot;assistant&quot;</code>, the actual write stays parked. When the first assistant entry lands, <code>_persist</code> creates the file with the <code>&quot;wx&quot;</code> flag (create-exclusive — it fails if the file already exists, which guards against overwriting), dumps every buffered entry in one shot, then sets <code>flushed</code> to true. From then on, every new entry is appended one line at a time via <code>appendFileSync</code>. The behavioral payoff: a session you open and then close without ever getting a reply <strong>won't leave an empty file</strong> cluttering the directory</p>
+<div class="note"><span class="note-t">fork = lifting a branch out into a new file</span>When you fork, Pi doesn't cut up the original file. Instead, <code>forkFrom</code> copies the root→leaf chain at the specified point into a <em>new</em> session file, with a header that references the original <code>parentSession</code>. Because everything is append-only, forking is inherently safe — the source file is never touched, and the branch you lifted out lives its own separate life. That lines up with the "never mutate history" principle laid out in <a href="09-state-session.html">Chapter 9</a></div>
+
+<p>This kind of persistence closes the loop for the whole part: pi-tui does the drawing (<a href="13-tui.html">Chapter 13</a>), the CLI splits into three modes consuming a single stream (<a href="14-cli-modes.html">Chapter 14</a>), interactive mode turns that stream into motion (<a href="15-interactive.html">Chapter 15</a>), and SessionManager records all of it as a tree you can always pick back up. The next part opens up Pi's extensibility — starting with the extension system and loader in <a href="17-extensions.html">Chapter 17</a></p>
+
+<nav class="chnav"><a class="prev" href="15-interactive.html"><span class="dir">← Previous</span><span class="t">Inside Interactive Mode</span></a><a class="next" href="17-extensions.html"><span class="dir">Next →</span><span class="t">Extensions — Hook Points and the Loader</span></a></nav>
+</article></main>
